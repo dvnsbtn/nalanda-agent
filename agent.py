@@ -213,12 +213,20 @@ def main():
     messages = [user(goal)]
 
     log.info("starting run with %s, limit %d lectures", MODEL, args.max)
-    summary = run_agent(PLANNER_PROMPT, messages, TOOLS, run.handlers(), max_turns=60)
-    print("\n" + summary)
+    failed = False
+    try:
+        summary = run_agent(PLANNER_PROMPT, messages, TOOLS, run.handlers(), max_turns=60)
+        print("\n" + summary)
+    except Exception as e:
+        # Lectures finished before the error are already saved, so keep them and publish.
+        log.error("run stopped early: %s", e)
+        failed = True
 
     build_site()
     log.info("site rebuilt. Lectures written: %d. Model calls: %d, tokens in/out: %d/%d",
              run.written, usage["calls"], usage["input"], usage["output"])
+    if failed and not run.written:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

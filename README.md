@@ -67,10 +67,10 @@ cd site && python -m http.server   # view at http://localhost:8000
 
 ## Running it automatically
 
-`.github/workflows/update-notes.yml` runs the agent every morning on GitHub Actions:
+`.github/workflows/update-notes.yml` runs the agent every afternoon on GitHub Actions:
 
 1. installs LaTeX and the Python packages,
-2. runs `agent.py` (up to 3 new lectures),
+2. runs `agent.py` (1 new lecture by default, to stay inside Gemini's free daily quota),
 3. commits the new notes and `state.db` back to the repo, so the next run knows what's done,
 4. rebuilds the site and deploys it to GitHub Pages.
 

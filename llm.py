@@ -45,6 +45,8 @@ def _generate(contents, config, attempts=6):
             response = client.models.generate_content(model=MODEL, contents=contents, config=config)
             break
         except errors.APIError as e:
+            if e.code == 429 and "quota" in str(e).lower() and "per day" in str(e).lower():
+                raise  # daily free-tier quota is used up; waiting won't help
             if e.code in (429, 500, 503) and attempt < attempts - 1:
                 wait = 20 * (attempt + 1)
                 log.warning("API returned %s, waiting %ds", e.code, wait)
