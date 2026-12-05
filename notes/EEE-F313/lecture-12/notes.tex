@@ -1,0 +1,453 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{circuitikz}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{Operational Amplifiers: Single-Stage, Multi-Stage, and Folded-Cascode Topologies}\\[0.3em]
+\large Analog and Digital VLSI Design (EEE F313 / INSTR F313)}
+\author{\textbf{Lecturer:} Dr.~Anu Gupta \\ \textbf{Institution:} BITS Pilani, Pilani Campus}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Frequency Response Fundamentals}
+
+In analog integrated circuit design, the operational amplifier (Op Amp) and operational transconductance amplifier (OTA) serve as fundamental building blocks. A primary design challenge is achieving sufficient open-loop voltage gain, adequate output voltage swing, and wide bandwidth while maintaining closed-loop stability.
+
+\subsection{Poles, Nodes, and Bandwidth Trade-Offs}
+In any active circuit, high-impedance capacitive nodes create frequency-domain poles. The relationship between the number of amplifier stages and dominant poles is summarized as follows:
+\begin{itemize}[noitemsep]
+    \item \textbf{One-stage Op Amp:} Possesses a minimum of \textbf{1 dominant pole} (typically located at the high-impedance output node).
+    \item \textbf{Two-stage Op Amp:} Possesses a minimum of \textbf{2 dominant poles} (one at the output of the first stage, and one at the output of the second stage).
+    \item \textbf{Three-stage Op Amp:} Possesses a minimum of \textbf{3 poles}.
+\end{itemize}
+
+\paragraph{Bandwidth Rule:} Every high-impedance capacitive node contributes an RC pole frequency:
+\begin{equation}
+    \omega_p = \frac{1}{R_{\text{node}} C_{\text{node}}}
+\end{equation}
+Fewer poles and zeros in the signal path produce less excess phase shift, thereby enabling simpler frequency compensation and achieving a \textbf{wider closed-loop bandwidth}.
+
+---
+
+\section{Single-Stage Op Amp Architectures}
+
+Single-stage operational amplifiers provide moderate-to-high DC gain with a single dominant pole, offering high speed, excellent power efficiency, and straightforward stability.
+
+\subsection{Topological Combinations}
+To simultaneously realize \textbf{high gain} ($A_v = G_m R_{\text{out}}$) and \textbf{high output impedance} ($R_{\text{out}}$), single-stage amplifiers are implemented in both MOSFET and BJT technologies:
+\begin{itemize}
+    \item \textbf{MOSFET Implementations:}
+    \begin{enumerate}[noitemsep]
+        \item Differential amplifier (simple differential pair with active current-mirror or current-source load).
+        \item Telescopic cascode amplifier.
+        \item Folded-cascode amplifier.
+    \end{enumerate}
+    \item \textbf{BJT Implementations:}
+    \begin{enumerate}[noitemsep]
+        \item Differential amplifier (characterized by low input resistance $R_{\text{in}} \approx 2r_\pi$).
+        \item Differential amplifier with emitter degeneration (increases input resistance $R_{\text{in}} \approx 2(\beta+1)R_E$ and improves linearity).
+        \item Telescopic cascode amplifier.
+        \item Folded-cascode amplifier.
+    \end{enumerate}
+\end{itemize}
+
+\subsection{Basic Differential Pair Topologies}
+Figure~\ref{fig:basic_diff_pairs} illustrates the two canonical single-stage differential amplifier configurations:
+\begin{enumerate}
+    \item \textbf{Active Current-Mirror Load (Single-Ended Output):} An NMOS input pair ($M_1, M_2$) biased with a tail current source $I_{SS}$ is loaded by a PMOS current mirror ($M_3, M_4$). The circuit performs differential-to-single-ended conversion. The small-signal gain is:
+    \begin{equation}
+        A_{v} = -g_{m1} (r_{o2} \parallel r_{o4})
+    \end{equation}
+    The single high-impedance node is at the output, where the load capacitance $C_L$ establishes the dominant pole:
+    \begin{equation}
+        \omega_p = \frac{1}{(r_{o2} \parallel r_{o4}) C_L}
+    \end{equation}
+    \item \textbf{Current-Source Load (Fully Differential Output):} The NMOS pair ($M_1, M_2$) is loaded by PMOS current sources ($M_3, M_4$) biased with a constant gate voltage $V_b$. Both outputs $V_{\text{out1}}$ and $V_{\text{out2}}$ are high-impedance nodes loaded by $C_L$.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.85, every node/.style={transform shape}]
+    % Subfigure (a): Current Mirror Load
+    \draw (0,0) node[above] {\textbf{(a) Single-Ended (Current Mirror Load)}};
+    % Rail VDD
+    \draw (-2, -0.8) -- (2, -0.8) node[right] {$V_{DD}$};
+    % M3 and M4 (PMOS)
+    \draw (-1.2, -1.8) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M3) {$M_3$};
+    \draw (1.2, -1.8) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M4) {$M_4$};
+    \draw (-1.2, -0.8) -- (M3.north);
+    \draw (1.2, -0.8) -- (M4.north);
+    % Mirror connection
+    \draw (-1.2, -2.4) -- (-1.2, -2.1);
+    \draw (-1.2, -2.1) -- (M3.west);
+    \draw (-1.2, -2.1) -- (1.2, -2.1) -- (M4.west);
+    % M1 and M2 (NMOS)
+    \draw (-1.2, -3.4) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M1) {$M_1$};
+    \draw (1.2, -3.4) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M2) {$M_2$};
+    \draw (M3.south) -- (M1.north);
+    \draw (M4.south) -- (M2.north);
+    % Inputs
+    \draw (M1.west) -- ++(-0.6,0) node[left] {$V_{\text{in}}^{-}$};
+    \draw (M2.east) -- ++(0.6,0) node[right] {$V_{\text{in}}^{+}$};
+    % Tail
+    \draw (M1.south) -- (-1.2, -4.2) -- (1.2, -4.2) -- (M2.south);
+    \draw (0, -4.2) -- (0, -4.7) node[draw, circle, inner sep=1pt] (Iss) {$I_{SS}$} -- (0, -5.5);
+    \draw (-0.3, -5.5) -- (0.3, -5.5);
+    % Output
+    \draw (1.2, -2.6) -- (2.2, -2.6) node[right] {$V_{\text{out}}$};
+    \draw (2.0, -2.6) to[C, l=$C_L$] (2.0, -4.2) node[ground] {};
+
+    % Subfigure (b): Current Source Load (Fully Differential)
+    \begin{scope}[xshift=7cm]
+    \draw (0,0) node[above] {\textbf{(b) Fully Differential}};
+    \draw (-2, -0.8) -- (2, -0.8) node[right] {$V_{DD}$};
+    \draw (-1.2, -1.8) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M3b) {$M_3$};
+    \draw (1.2, -1.8) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M4b) {$M_4$};
+    \draw (-1.2, -0.8) -- (M3b.north);
+    \draw (1.2, -0.8) -- (M4b.north);
+    \draw (-2.0, -1.8) node[left] {$V_b$} -- (M3b.west);
+    \draw (M3b.east) -- (M4b.west);
+    \draw (-1.2, -3.4) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M1b) {$M_1$};
+    \draw (1.2, -3.4) node[draw, minimum width=0.8cm, minimum height=0.5cm] (M2b) {$M_2$};
+    \draw (M3b.south) -- (M1b.north);
+    \draw (M4b.south) -- (M2b.north);
+    \draw (M1b.west) -- ++(-0.6,0) node[left] {$V_{\text{in1}}$};
+    \draw (M2b.east) -- ++(0.6,0) node[right] {$V_{\text{in2}}$};
+    \draw (M1b.south) -- (-1.2, -4.2) -- (1.2, -4.2) -- (M2b.south);
+    \draw (0, -4.2) -- (0, -4.7) node[draw, circle, inner sep=1pt] {$I_{SS}$} -- (0, -5.5);
+    \draw (-0.3, -5.5) -- (0.3, -5.5);
+    \draw (-1.2, -2.6) -- (-2.2, -2.6) node[left] {$V_{\text{out1}}$};
+    \draw (1.2, -2.6) -- (2.2, -2.6) node[right] {$V_{\text{out2}}$};
+    \draw (-2.0, -2.6) to[C, l_=$C_L$] (-2.0, -4.2) node[ground] {};
+    \draw (2.0, -2.6) to[C, l=$C_L$] (2.0, -4.2) node[ground] {};
+    \end{scope}
+\end{tikzpicture}
+\caption{Single-stage differential amplifier configurations: (a) single-ended output using an active current-mirror load; (b) fully differential output with current-source loads.}
+\label{fig:basic_diff_pairs}
+\end{figure}
+
+\subsection{Telescopic Cascode Op Amp}
+To achieve high voltage gain in a single stage without cascading multiple gain blocks, cascoding is applied to both the input differential pair and the active load.
+\begin{itemize}
+    \item \textbf{Architecture:} An NMOS input pair $M_1, M_2$ is cascoded by $M_3, M_4$ (gate bias $V_b$ or $V_{b1}$). The load consists of PMOS cascode current sources $M_5, M_6$ and mirror devices $M_7, M_8$ (gate bias $V_{b2}$).
+    \item \textbf{Output Resistance and DC Gain:} Cascoding boosts the output impedance to $R_{\text{out}} \approx (g_m r_o^2) \parallel (g_m r_o^2) = \frac{1}{2} g_m r_o^2$. Consequently, the voltage gain reaches:
+    \begin{equation}
+        A_v \approx -g_m R_{\text{out}} \approx -\frac{1}{2} (g_m r_o)^2
+    \end{equation}
+    \item \textbf{Limitation (Output Swing):} Because transistors are stacked vertically between $V_{DD}$ and ground (five saturation drops: $M_7$, $M_5$, $M_3$, $M_1$, plus tail current source), the output voltage swing is severely constrained:
+    \begin{equation}
+        V_{\text{swing}} \approx V_{DD} - \sum V_{OV}
+    \end{equation}
+    This severe voltage headroom limitation motivates two-stage and folded-cascode designs.
+\end{itemize}
+
+---
+
+\section{Two-Stage Operational Amplifiers}
+
+\subsection{Design Philosophy}
+To decouple the trade-off between voltage gain and output swing, the two-stage architecture separates the two requirements into distinct blocks:
+\begin{center}
+\begin{tikzpicture}[node distance=2.8cm, auto]
+    \node [draw, rectangle, minimum width=2.4cm, minimum height=1.2cm, align=center] (stg1) {\textbf{Stage 1}\\\small High Gain};
+    \node [draw, rectangle, minimum width=2.4cm, minimum height=1.2cm, align=center, right of=stg1, node distance=4cm] (stg2) {\textbf{Stage 2}\\\small High Swing};
+    \draw[->, thick] (-2, 0.2) node[left] {$V_{\text{in}}^+$} -- ++(0.8,0);
+    \draw[->, thick] (-2, -0.2) node[left] {$V_{\text{in}}^-$} -- ++(0.8,0);
+    \draw[->, thick] (stg1.east |- 0, 0.2) -- (stg2.west |- 0, 0.2);
+    \draw[->, thick] (stg1.east |- 0, -0.2) -- (stg2.west |- 0, -0.2);
+    \draw[->, thick] (stg2.east) -- ++(1.2,0) node[right] {$V_{\text{out}}$};
+\end{tikzpicture}
+\end{center}
+\begin{itemize}[noitemsep]
+    \item \textbf{Stage 1 (Input Stage):} Provides differential-to-single-ended (or differential) conversion and high voltage gain.
+    \item \textbf{Stage 2 (Output Stage):} Typically configured as a common-source amplifier to deliver maximum output voltage swing and drive resistive/capacitive loads.
+\end{itemize}
+
+\subsection{Classical Two-Stage CMOS Op Amp (NMOS Input)}
+The first stage consists of NMOS differential pair $M_1, M_2$ with PMOS current-mirror load $M_3, M_4$ and tail source $M_5$. The intermediate node $V_{\text{out1}}$ drives the gate of PMOS common-source transistor $M_6$, which is loaded by NMOS current sink $M_8$.
+\begin{itemize}
+    \item \textbf{Low-Frequency Gain:} The total DC open-loop gain is the product of the gains of the two stages:
+    \begin{equation}
+        A_{v1} = -g_{m1}(r_{o2} \parallel r_{o4}), \quad A_{v2} = -g_{m6}(r_{o6} \parallel r_{o8})
+    \end{equation}
+    Assuming identical device parameters ($g_m$ and $r_o$):
+    \begin{equation}
+        A_{vo} = \frac{v_{\text{out}}}{v_{id}} = - \left\{ g_m (r_o \parallel r_o) \right\}^2
+    \end{equation}
+    \item \textbf{Output Voltage Swing:}
+    \begin{equation}
+        V_{\text{out},\max} = V_{DD} - |V_{OV6}|, \quad V_{\text{out},\min} = V_{OV8}
+    \end{equation}
+    The total peak-to-peak output swing is $V_{DD} - |V_{OV6}| - V_{OV8} \approx V_{DD} - 2V_{OV}$.
+    \item \textbf{DC Power Consumption:} With current $I_{\text{bias}}$ flowing in the input pair and $I_{\text{bias}}$ in the output stage (total supply current $= 2I_{\text{bias}}$):
+    \begin{equation}
+        P_{DC} = V_{DD} \times 2 I_{\text{bias}}
+    \end{equation}
+\end{itemize}
+
+\subsection{Two-Stage Op Amp with Push-Pull CSA (Low Swing)}
+When node $V_{\text{out1}}$ of the input differential stage is connected to drive the gates of \textbf{both} $M_6$ (PMOS) and $M_8$ (NMOS), the second stage operates as a push-pull complementary common-source stage.
+\begin{itemize}
+    \item \textbf{Transconductance Enhancement:} Both transistors amplify the input signal concurrently:
+    \begin{equation}
+        G_{m2} = g_{m6} + g_{m8} \approx 2g_m
+    \end{equation}
+    \item \textbf{Low-Frequency Gain:}
+    \begin{equation}
+        A_{vo} = -2 \left\{ g_m (r_o \parallel r_o) \right\}^2
+    \end{equation}
+    \item \textbf{Output Swing and Headroom Restriction:}
+    Because both gates are tied together to the first-stage output node $V_{\text{out1}}$, proper DC bias requires:
+    \begin{equation}
+        V_{OV8} > V_{OV6}
+    \end{equation}
+    The swing is lower compared to standard independently biased push-pull stages because of the shared gate voltage constraint.
+    \item \textbf{DC Power Consumption:}
+    \begin{equation}
+        P_{DC} = V_{DD} \times 2 I_{\text{bias}}
+    \end{equation}
+\end{itemize}
+
+\subsection{Two-Stage Op Amp with Push-Pull CSA (Large Swing)}
+To obtain the gain advantage of a push-pull output while maintaining wide output swing, the two outputs of a balanced differential first stage ($M_1, M_2$ loaded by current sources $M_3, M_4$) are used to drive the output stage:
+\begin{itemize}
+    \item The drain of $M_1$ drives PMOS transistor $M_5$, which feeds diode-connected NMOS $M_7$. Transistor $M_7$ mirrors the current into $M_8$.
+    \item The drain of $M_2$ drives PMOS output transistor $M_6$.
+    \item Transistors $M_6$ and $M_8$ form the push-pull output node.
+    \item \textbf{Low-Frequency Differential Gain:}
+    \begin{equation}
+        A_{v,dm} = \frac{v_{\text{out}}}{v_{id}} = \left\{ g_m (r_o \parallel r_o) \right\}^2
+    \end{equation}
+    \item \textbf{Output Voltage Swing:}
+    \begin{equation}
+        V_{\text{out},\max} = V_{DD} - V_{OV}, \quad V_{\text{out},\min} = V_{OV}
+    \end{equation}
+    \item \textbf{DC Power Consumption:} The circuit contains three parallel current branches (input pair, mirror branch $M_5/M_7$, and output branch $M_6/M_8$):
+    \begin{equation}
+        P_{DC} = V_{DD} \times 3 I_{\text{bias}}
+    \end{equation}
+\end{itemize}
+
+\subsection{Two-Stage Op Amp Employing Cascoding (Differential Output)}
+When extremely high open-loop gain is needed alongside high swing, the first stage can be implemented as a fully differential telescopic cascode, followed by a common-source second stage:
+\begin{itemize}
+    \item \textbf{First Stage:} Telescopic cascode with NMOS differential inputs $M_1, M_2$, cascode transistors $M_3, M_4$, and PMOS cascode load $M_5, M_6$ with current sources $M_7, M_8$.
+    \item \textbf{Second Stage:} Common-source transistors $M_9, M_{10}$ loaded by current sinks $M_{11}, M_{12}$ (biased at $V_{b4}$).
+    \item \textbf{Overall Differential Gain:}
+    The gain of the cascode first stage is $\pm \frac{(g_m r_o)^2}{2}$, and the gain of the CS second stage is $g_m (r_o \parallel r_o)$:
+    \begin{equation}
+        A_{v,dm} = \frac{v_{od}}{v_{id}} = \pm \frac{(g_m r_o)^2}{2} \times g_m (r_o \parallel r_o)
+    \end{equation}
+    This yields an open-loop gain proportional to $g_m^3 r_o^3$.
+    \item \textbf{Output Swing:} Since the second stage is a simple common-source stage, it restores full output swing:
+    \begin{equation}
+        V_{\text{out},\max} = V_{DD} - V_{OV}, \quad V_{\text{out},\min} = V_{OV}
+    \end{equation}
+    \item \textbf{DC Power Consumption:}
+    \begin{equation}
+        P_{DC} = V_{DD} \times 3 I_{\text{bias}}
+    \end{equation}
+\end{itemize}
+
+---
+
+\section{Folded-Cascode OTA / Op Amp}
+
+\subsection{Concept of Folding}
+In a telescopic cascode, all transistors are stacked in a single vertical path between $V_{DD}$ and ground, severely limiting the output voltage swing and input common-mode range (ICMR). The \textbf{folded cascode} topology resolves this by folding the signal current into a cascode device of the \textbf{opposite carrier type} (e.g., NMOS input pair folds into a PMOS cascode, or PMOS input pair folds into an NMOS cascode).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.9, every node/.style={transform shape}]
+    % Telescopic NMOS
+    \draw (-4.5, 3.2) node {\textbf{Telescopic Cascode}};
+    \draw (-4.5, 2.5) node[above] {$V_{DD}$} -- (-4.5, 2.0);
+    \draw (-4.5, 1.6) node[draw, circle, inner sep=2pt] (I1) {$I_1$};
+    \draw (-4.5, 2.0) -- (I1.north);
+    \draw (I1.south) -- (-4.5, 0.8) node[draw, rectangle, minimum width=0.8cm] (M2) {$M_2$};
+    \draw (-4.5, 0.4) node[draw, rectangle, minimum width=0.8cm] (M1) {$M_1$};
+    \draw (M2.south) -- (M1.north);
+    \draw (M1.south) -- (-4.5, -0.6) node[draw, circle, inner sep=2pt] (I) {$I$} -- (-4.5, -1.2) node[ground] {};
+    \draw (-4.5, 1.2) -- (-3.5, 1.2) node[right] {$V_{\text{out}}$};
+    \draw (-5.2, 0.8) node[left] {$V_b$} -- (M2.west);
+    \draw (-5.2, 0.4) node[left] {$V_{\text{in}}$} -- (M1.west);
+    \draw (-3.2, 1.8) node[right] {\footnotesize $\{(g_m r_o)\}^2$};
+
+    % Arrow
+    \draw[->, very thick] (-2.2, 0.8) -- (-1.2, 0.8);
+
+    % Folded NMOS -> PMOS cascode
+    \draw (1.5, 3.2) node {\textbf{Folded Cascode}};
+    \draw (0.5, 2.5) node[above] {$V_{DD}$} -- (0.5, 2.0) node[draw, circle, inner sep=2pt] (I2f) {$I_2$};
+    \draw (I2f.south) -- (0.5, 0.8) node[draw, rectangle, minimum width=0.8cm] (M1f) {$M_1$};
+    \draw (M1f.south) -- (0.5, -0.2) node[ground] {};
+    \draw (-0.2, 0.8) node[left] {$V_{\text{in}}$} -- (M1f.west);
+    
+    % Folding node
+    \draw (0.5, 1.4) -- (2.5, 1.4);
+    \draw (2.5, 1.4) -- (2.5, 0.8) node[draw, rectangle, minimum width=0.8cm] (M2f) {$M_2$};
+    \draw (2.5, 0.8) node[right=0.4cm] {$V_b$} -- (M2f.east);
+    \draw (2.5, 0.4) -- (2.5, 0.0) node[draw, circle, inner sep=2pt] (I1f) {$I_1$} -- (2.5, -0.6) node[ground] {};
+    \draw (2.5, 0.2) -- (3.5, 0.2) node[right] {$V_{\text{out}}$};
+    \draw (2.5, 2.5) node[above] {$V_{DD}$} -- (2.5, 1.4);
+    \draw (2.8, 1.8) node[right] {\footnotesize $\{(g_m r_o)\}^2$};
+\end{tikzpicture}
+\caption{Comparison of current paths in telescopic vs.~folded cascode architectures.}
+\label{fig:telescopic_vs_folded}
+\end{figure}
+
+\subsection{Small-Signal Gain Derivation}
+In the folded-cascode stage, the small-signal gain is given by $A_{vo} = -G_m R_{\text{out}}$, where:
+\begin{itemize}
+    \item Transconductance: $G_m = g_{m1}$.
+    \item Output resistance looking into the PMOS cascode:
+    \begin{equation}
+        R_{\text{up}} \approx g_{m2} r_{o2} (r_{o1} \parallel r_{o,I2}) \approx g_m r_o (r_o \parallel r_o) = g_m \frac{r_o^2}{2}
+    \end{equation}
+    \item Output resistance looking down into the cascoded current source load:
+    \begin{equation}
+        R_{\text{down}} \approx g_m r_o^2
+    \end{equation}
+\end{itemize}
+Combining the parallel impedances:
+\begin{equation}
+    R_{\text{out}} = R_{\text{down}} \parallel R_{\text{up}} = g_m r_o^2 \parallel \left[ g_m r_o (r_o \parallel r_o) \right] = g_m r_o^2 \parallel \left( g_m \frac{r_o^2}{2} \right)
+\end{equation}
+Therefore, the low-frequency voltage gain is:
+\begin{equation}
+    A_{vo} = \frac{v_{\text{out}}}{v_{\text{in}}} = -g_m \left( g_m r_o^2 \parallel g_m \frac{r_o^2}{2} \right) = -g_m \left( \frac{1}{3} g_m r_o^2 \right) = -\frac{1}{3} (g_m r_o)^2
+\end{equation}
+For differential configurations with balanced output, the differential gain is written compactly as:
+\begin{equation}
+    A_{v,dm} = \frac{v_{od}}{v_{id}} = -\frac{(g_m r_o)^2}{2}
+\end{equation}
+
+\subsection{Output Voltage Swing Comparison}
+The folding of the current branch separates the input pair from the cascode output stack:
+\begin{equation}
+    V_{\text{out},\max} = V_{DD} - 2V_{OV}, \quad V_{\text{out},\min} = 2V_{OV} \text{ (or } 3V_{OV} \text{ depending on biasing)}
+\end{equation}
+This offers significantly larger headroom compared to telescopic cascodes, which require at least $5V_{OV}$ across a single branch.
+
+---
+
+\section{Complete Folded-Cascode Differential Amplifier}
+
+\subsection{Circuit Schematic and Analysis}
+The complete CMOS folded-cascode differential amplifier with NMOS inputs comprises the following devices:
+\begin{itemize}
+    \item \textbf{Input Pair ($M_1, M_2$):} NMOS transistors driven by differential inputs $V_{\text{in}}$, biased with tail current source $M_{11}$ (gate biased at $V_{b2}$).
+    \item \textbf{Current Sources ($M_5, M_6$):} PMOS current sources biased by $V_{b4}$ that supply current to both the input pair and the cascode branches.
+    \item \textbf{Folding Nodes ($X, Y$):} Nodes where the drains of $M_1, M_2$ connect to the drains of $M_5, M_6$ and the sources of PMOS cascodes $M_3, M_4$.
+    \item \textbf{Cascode Transistors ($M_3, M_4$):} PMOS devices biased by $V_{b2}$.
+    \item \textbf{Cascode Current-Mirror Load ($M_7, M_8, M_9, M_{10}$):} NMOS cascode current sources biased at $V_{b1}$ and $V_{b3}$ providing high output impedance.
+\end{itemize}
+
+\subsection{Precise Voltage Gain Formulation}
+Taking body effect into account ($g_{mb}$), the impedance looking up into the PMOS cascode node is:
+\begin{equation}
+    R_{\text{up}} \approx (g_{m3} + g_{mb3}) r_{o3} (r_{o1} \parallel r_{o5})
+\end{equation}
+The impedance looking down into the NMOS cascode load is:
+\begin{equation}
+    R_{\text{down}} \approx (g_{m7} + g_{mb7}) r_{o7} r_{o9}
+\end{equation}
+The overall open-loop voltage gain $|A_v|$ is:
+\begin{equation}
+    |A_v| \approx g_{m1} \left\{ \left[ (g_{m3} + g_{mb3}) r_{o3} (r_{o1} \parallel r_{o5}) \right] \parallel \left[ (g_{m7} + g_{mb7}) r_{o7} r_{o9} \right] \right\}
+\end{equation}
+\textbf{Crucial Observation:} The term $(r_{o1} \parallel r_{o5})$ represents the effective source impedance of the cascode device $M_3$. Because the drain impedance of input transistor $M_1$ ($r_{o1}$) is in parallel with current-source impedance $r_{o5}$, the output resistance $R_{\text{up}}$ is somewhat degraded compared to a telescopic amplifier where only $r_{o1}$ appears.
+
+---
+
+\section{Rail-to-Rail Input Common-Mode Range (ICMR)}
+
+\subsection{Limitation of Single-Polarity Differential Pairs}
+For an NMOS-input differential pair, the common-mode input cannot go near ground because $V_{\text{in},CM} \ge V_{GS1} + V_{OV,tail}$. Conversely, for a PMOS-input pair, $V_{\text{in},CM}$ cannot reach $V_{DD}$ because $V_{\text{in},CM} \le V_{DD} - |V_{GS1}| - |V_{OV,tail}|$.
+
+\subsection{Complementary Rail-to-Rail Input Stage}
+To achieve rail-to-rail operation ($0 \le V_{\text{in},CM} \le V_{DD}$), an NMOS input pair and a PMOS input pair are placed in parallel:
+\begin{itemize}
+    \item \textbf{Near $0\text{ V}$ (Low $V_{\text{in},CM}$):} NMOS pair is OFF; PMOS pair is ON ($G_m = g_{mp}$).
+    \item \textbf{Mid-Supply ($V_{\text{in},CM} \approx V_{DD}/2$):} Both NMOS and PMOS pairs are active, resulting in a peak total transconductance:
+    \begin{equation}
+        G_{m,\text{tot}} = g_{mn} + g_{mp} \approx 2 g_m
+    \end{equation}
+    \item \textbf{Near $V_{DD}$ (High $V_{\text{in},CM}$):} PMOS pair turns off when $V_{\text{in},CM} > V_{DD} - (V_{GS} + V_{OV})_p$; NMOS pair remains active ($G_m = g_{mn}$).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.95]
+    \draw[->, thick] (-0.5,0) -- (6.5,0) node[right] {$V_{\text{in},CM}$};
+    \draw[->, thick] (0,-0.3) -- (0,3.2) node[above] {$G_{m,\text{tot}}$};
+    
+    % Voltage markers
+    \draw (0,0) node[below left] {$0$};
+    \draw (5.0,0.1) -- (5.0,-0.1) node[below] {$V_{DD}$};
+    \draw (3.8,0.1) -- (3.8,-0.1) node[below=0.3cm] {\footnotesize $V_{DD} - (V_{GS}+V_{OV})_p$};
+    
+    % Transconductance curve
+    \draw[very thick, red!80!black] (0, 1.2) node[left] {$g_{mp}$} 
+        .. controls (1.5, 1.2) and (2.0, 2.5) .. (2.7, 2.5)
+        .. controls (3.4, 2.5) and (3.8, 1.2) .. (5.0, 1.2) node[right] {$g_{mn}$};
+    \draw[dashed, red!80!black] (5.0, 1.2) -- (5.8, 1.2);
+
+    % Regions
+    \node at (0.9, 0.6) {\footnotesize PMOS active};
+    \node at (2.7, 2.8) {\footnotesize Both active ($g_{mn}+g_{mp}$)};
+    \node at (4.8, 1.8) {\footnotesize PMOS OFF};
+\end{tikzpicture}
+\caption{Total transconductance $G_{m,\text{tot}}$ as a function of $V_{\text{in},CM}$ in a complementary rail-to-rail input stage.}
+\label{fig:rail_to_rail_gm}
+\end{figure}
+
+---
+
+\section{Summary of Op Amp Architectures}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Topology} & \textbf{DC Gain ($A_{vo}$)} & \textbf{Output Swing} & \textbf{Power ($P_{DC}$)} & \textbf{Poles} \\
+\midrule
+Single-Stage Diff Amp & $g_m (r_o \parallel r_o)$ & Moderate & $V_{DD} I_{\text{bias}}$ & 1 \\
+Telescopic Cascode & $\sim \frac{1}{2}(g_m r_o)^2$ & Low ($\approx V_{DD} - 5V_{OV}$) & $V_{DD} I_{\text{bias}}$ & 1 \\
+Folded Cascode & $\sim \frac{1}{3}(g_m r_o)^2$ & High ($\approx V_{DD} - 4V_{OV}$) & $2 V_{DD} I_{\text{bias}}$ & 1 \\
+Classical 2-Stage & $\left\{g_m(r_o \parallel r_o)\right\}^2$ & High ($V_{DD} - 2V_{OV}$) & $2 V_{DD} I_{\text{bias}}$ & 2 \\
+2-Stage Push-Pull & $\left\{g_m(r_o \parallel r_o)\right\}^2$ & High ($V_{DD} - 2V_{OV}$) & $3 V_{DD} I_{\text{bias}}$ & 2 \\
+2-Stage Cascoded & $\frac{(g_m r_o)^2}{2} g_m(r_o \parallel r_o)$ & High ($V_{DD} - 2V_{OV}$) & $3 V_{DD} I_{\text{bias}}$ & 2 \\
+\bottomrule
+\end{tabular}
+\caption{Performance comparison across Op Amp topologies.}
+\label{tab:opamp_summary}
+\end{table}
+
+---
+
+\section*{Key Takeaways}
+\begin{enumerate}[noitemsep]
+    \item \textbf{Pole Count and Stability:} Each high-impedance capacitive node introduces a pole; single-stage op amps have 1 dominant pole, whereas two-stage op amps have 2 dominant poles requiring frequency compensation.
+    \item \textbf{Telescopic vs.~Folded Cascode:} Telescopic cascode achieves high gain with low power but suffers from limited output swing. Folded cascode improves output swing and input common-mode range at the cost of higher power and a slight gain reduction due to the loading term $r_{o1} \parallel r_{o5}$.
+    \item \textbf{Two-Stage Benefit:} The two-stage architecture separates the conflicting demands of high gain (Stage 1) and wide voltage swing (Stage 2).
+    \item \textbf{Rail-to-Rail Input Operation:} Achieved using complementary parallel NMOS and PMOS differential pairs, enabling the input common-mode range to extend smoothly from ground to $V_{DD}$.
+\end{enumerate}
+
+\end{document}
