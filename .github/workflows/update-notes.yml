@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       max:
-        description: "Lectures to write in this run"
+        description: "Lectures to write in this run (0 = just rebuild the site)"
         default: "1"
       course:
         description: "Only this course id (leave empty for all)"
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install LaTeX
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && inputs.max != '0'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -41,7 +41,7 @@ jobs:
           venv/bin/pip install -r requirements.txt
 
       - name: Write new notes
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && inputs.max != '0'
         continue-on-error: true
         env:
           NALANDA_TOKEN: ${{ secrets.NALANDA_TOKEN }}
@@ -55,7 +55,7 @@ jobs:
           fi
 
       - name: Save notes to the repo
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && inputs.max != '0'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
