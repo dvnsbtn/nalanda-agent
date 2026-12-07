@@ -1,0 +1,283 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: Motivating Examples and the Multi-Armed Bandit Problem}
+\author{\textbf{Dr.\ Prashant Trivedi} \\ Department of Computer Science and Information Systems \\ BITS Pilani}
+\date{August 8, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Foundational Examples of RL}
+
+Reinforcement Learning (RL) studies how an active decision-making agent learns to achieve goals within an environment through trial-and-error interaction. Unlike supervised learning, which relies on labeled target outputs provided by an external supervisor, an RL agent must rely entirely on evaluative feedback (rewards) obtained from its own experience.
+
+\subsection{Fundamental Characteristics of RL Problems}
+Every reinforcement learning problem shares several fundamental characteristics:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Goal-Directed Interaction:} The system involves continuous interaction between an active decision maker (the \emph{agent}) and an external system (the \emph{environment}) towards achieving a specific goal.
+    \item \textbf{State Transitions:} The agent's actions influence not only immediate outcomes but also the future states of the environment.
+    \item \textbf{Learning from Experience:} The agent uses the history of interactions (states, actions, and resulting scalar rewards) to progressively update its behavior and improve performance over time.
+\end{itemize}
+
+\subsection{Illustrative Domains}
+To ground these concepts, consider two canonical examples:
+
+\paragraph{1. The Game of Chess.}
+A chess player must select a move from the current configuration of the board. The decision involves anticipating opposing replies, counter-replies, and deep lookahead planning, combined with an intuitive evaluation of intermediate board positions. 
+
+\paragraph{Why is Chess Difficult?}
+\begin{itemize}[leftmargin=1.5em]
+    \item \emph{Delayed Consequences:} A poor move made early in the opening does not lead to immediate loss; its fatal consequences may only materialize 20 or more moves later.
+    \item \emph{Temporal Credit Assignment:} Determining which specific move caused an eventual win or loss is challenging.
+    \item \emph{Non-equivalence of Rewards:} A central principle of reinforcement learning is that:
+    \begin{equation}
+        \text{Immediate Reward} \neq \text{Long-Term Reward}
+    \end{equation}
+    Sacrificing a piece (bearing a negative or neutral immediate reward) may be mandatory to execute a winning combination many moves later.
+\end{itemize}
+
+\paragraph{2. Mobile Cleaning Robot.}
+A trash-collecting robot operating inside a building continuously faces trade-offs:
+\begin{itemize}[leftmargin=1.5em]
+    \item Enter a new room to search for additional trash (seeking immediate task reward, at the cost of consuming battery power).
+    \item Navigate back toward the charging station to recharge (sacrificing immediate cleaning reward to ensure long-term survivability).
+\end{itemize}
+In both cases, current choices determine the distribution of subsequent states and rewards.
+
+\section{Case Study: Learning to Play Tic-Tac-Toe}
+
+Tic-Tac-Toe is a classic two-player game played on a $3 \times 3$ grid. Players alternate placing marks ($\times$ or $\bigcirc$) until one player achieves three marks in a horizontal, vertical, or diagonal line, or until all cells are filled resulting in a draw.
+
+Suppose our agent faces an imperfect opponent (an opponent whose strategy may have flaws or biases). The goal is to construct a learning player that discovers and exploits these imperfections to maximize the probability of winning.
+
+\subsection{Why Pure Dynamic Programming Is Insufficient}
+Dynamic Programming (DP) can compute optimal policies for finite board games. However, applying DP requires:
+\begin{itemize}[leftmargin=1.5em]
+    \item A \textbf{complete model} of the environment, which in this case includes the exact transition dynamics governed by the opponent.
+    \item The precise probability distribution with which the opponent chooses each move in every legal board state.
+\end{itemize}
+In practice, these probabilities are completely unknown beforehand. An agent must learn about the opponent's tendencies on-line through repeated play before or while computing an effective strategy.
+
+\subsection{State Representation and Value Assignment}
+To formulate Tic-Tac-Toe within RL:
+\begin{itemize}[leftmargin=1.5em]
+    \item Every distinct board configuration constitutes an environmental \textbf{state} $s$.
+    \item Every legal move made by our agent or the opponent causes a transition from one state to another.
+    \item \textbf{Key Idea:} Learning reduces to determining which successor state is preferable.
+\end{itemize}
+
+The agent maintains an estimate $V(s)$ for each board position $s$. For example:
+\begin{itemize}[leftmargin=1.5em]
+    \item $V(s) = 1$ if the game has reached a state won by the agent.
+    \item $V(s) = 0$ if the game is lost.
+    \item $V(s) = 0.5$ for states that end in a draw, or as an initial prior for all intermediate, unresolved states.
+\end{itemize}
+Over time, the value $V(s)$ represents the estimated probability of winning from state $s$.
+
+\subsection{Game Tree Traversal and Value Backups}
+
+During play, the agent alternates between choosing moves and observing opponent counter-moves:
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth, scale=0.85, every node/.style={scale=0.85}]
+    % States
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=above:{\small Starting position ($a$)}] (a) at (0, 0) {};
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=right:{\small $b$}] (b) at (0, -1.2) {};
+    
+    % Branches from b
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=left:{\small $c$}] (c) at (-0.8, -2.4) {};
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=right:{\small $c^*$}] (cstar) at (0.8, -2.4) {};
+    \draw[dashed] (b) -- (-1.8, -2.4);
+    \draw[dashed] (b) -- (1.8, -2.4);
+    
+    % Move from c to d
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=left:{\small $d$}] (d) at (-0.8, -3.6) {};
+    
+    % Branches from d
+    \node[circle, draw, fill=white, inner sep=1.5pt, label=left:{\small $e^*$ (Greedy)}] (estar) at (-1.6, -4.8) {};
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=right:{\small $e$ (Exploratory)}] (e) at (0.2, -4.8) {};
+    \draw[dashed] (d) -- (-2.4, -4.8);
+    \draw[dashed] (d) -- (1.0, -4.8);
+    
+    % Move from e to f
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=left:{\small $f$}] (f) at (0.2, -6.0) {};
+    
+    % Branches from f
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=left:{\small $g$}] (g) at (-0.3, -7.2) {};
+    \node[circle, draw, fill=black, inner sep=1.5pt, label=right:{\small $g^*$}] (gstar) at (0.7, -7.2) {};
+    \draw[dashed] (f) -- (-1.2, -7.2);
+    \draw[dashed] (f) -- (1.6, -7.2);
+    
+    % Connections
+    \draw[thick] (a) -- (b);
+    \draw[thick] (b) -- (c);
+    \draw[thick] (c) -- (d);
+    \draw[thick] (d) -- (e);
+    \draw[thick] (e) -- (f);
+    \draw[thick] (f) -- (gstar);
+    
+    % Backups (curved arrows)
+    \draw[->, thick, blue] (c) to [bend left=45] node[left, font=\scriptsize] {Backup} (a);
+    \draw[->, thick, purple] (gstar) to [bend right=55] node[right, font=\scriptsize] {No backup to $e$} (e);
+    
+    % Annotations on left
+    \node[font=\footnotesize, align=right] at (-3.5, -0.6) {Opponent move};
+    \node[font=\footnotesize, align=right] at (-3.5, -1.8) {Our move};
+    \node[font=\footnotesize, align=right] at (-3.5, -3.0) {Opponent move};
+    \node[font=\footnotesize, align=right] at (-3.5, -4.2) {Our move};
+    \node[font=\footnotesize, align=right] at (-3.5, -5.4) {Opponent move};
+    \node[font=\footnotesize, align=right] at (-3.5, -6.6) {Our move};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Solid lines} indicate moves actually selected during the game episode.
+    \item \textbf{Dashed lines} indicate alternative moves that the agent evaluated but did not choose.
+    \item \textbf{Greedy Moves vs.\ Exploratory Moves:}
+    \begin{itemize}
+        \item Most moves are chosen \emph{greedily}---selecting the successor state with the highest current estimated value $V(s)$.
+        \item Occasionally, the agent makes an \emph{exploratory move} (such as transitioning from $d$ to $e$ rather than to $e^*$) to gather information about unexplored lines of play.
+    \end{itemize}
+    \item \textbf{Value Updates (Backups):}
+    Following a normal greedy move, the estimated value of the earlier state is shifted closer to the estimated value of the successor state:
+    \begin{equation}
+        V(s_t) \leftarrow V(s_t) + \alpha \bigl[ V(s_{t+1}) - V(s_t) \bigr]
+    \end{equation}
+    where $\alpha \in (0, 1]$ is the step-size parameter (learning rate).
+    \item \textbf{Exploratory moves do not trigger backups} to earlier states because the outcome reflects intentional experimentation rather than the value expected under the current policy.
+\end{itemize}
+
+\subsection{Extensions and Design Considerations}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Self-Play:} Rather than training against a fixed external opponent, two instances of the RL agent can play against each other. Both agents learn simultaneously, discovering counter-strategies iteratively.
+    \item \textbf{Exploiting Symmetries:} Tic-Tac-Toe contains significant spatial symmetry (rotations by $90^\circ, 180^\circ, 270^\circ$, and axis reflections). Symmetrical configurations can be mapped to the same canonical state representation, shrinking the effective state space and speeding up learning.
+    \item \textbf{Greedy Play Failure:} If the agent never explores (acting purely greedily from the outset), it can become locked into suboptimal trajectories, never discovering winning lines that initially appear unpromising.
+\end{itemize}
+
+\section{Scaling Up: Backgammon and Model-Free RL}
+
+\subsection{TD-Gammon (Tesauro, 1992, 1995)}
+Gerry Tesauro demonstrated the power of reinforcement learning at scale using the board game \textbf{Backgammon}. Backgammon is a two-player racing game combining strategic decision making with stochastic dice rolls, having an estimated state space of roughly:
+\begin{equation}
+    \lvert \mathcal{S} \rvert \approx 10^{20} \text{ states}
+\end{equation}
+Because tabulating all $10^{20}$ states in a lookup table is impossible, Tesauro used a multi-layer Neural Network (NN) trained via temporal-difference learning (TD-Gammon) with self-play. TD-Gammon achieved world-class play and defeated top human champions.
+
+\subsection{Model-Based vs.\ Model-Free Reinforcement Learning}
+The contrast between simple games and large-scale problems highlights a fundamental architectural distinction in RL:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Model-Based RL:} The agent possesses or learns a model of the environment's transition dynamics $\mathcal{P}(s' \mid s, a)$. In Tic-Tac-Toe, given a board state and an action, the agent can look ahead and predict the exact subsequent state.
+    \item \textbf{Model-Free RL:} In complex or black-box environments, lookahead is either intractable or transition probabilities are completely unknown. The agent learns directly from experienced sample transitions without constructing an explicit predictive model. Reinforcement learning methods apply to both paradigms.
+\end{itemize}
+
+\section{The Multi-Armed Bandit Problem}
+
+The multi-armed bandit is a simplified setting of reinforcement learning where the fundamental trade-off between \emph{exploration} and \emph{exploitation} is studied in isolation, free from the complications of delayed rewards and state transitions.
+
+\subsection{A Motivating Coin Game}
+Consider three coins with unknown probabilities of landing heads:
+\begin{equation}
+    \mathbb{P}\{\text{Coin 1} = \text{Heads}\} = p_1, \quad
+    \mathbb{P}\{\text{Coin 2} = \text{Heads}\} = p_2, \quad
+    \mathbb{P}\{\text{Coin 3} = \text{Heads}\} = p_3
+\end{equation}
+You are allotted a total budget of $T = 20$ tosses. The objective is to \textbf{maximize the total number of heads}.
+
+\paragraph{Thought Experiment:}
+\begin{itemize}[leftmargin=1.5em]
+    \item If the probabilities $p_1, p_2, p_3$ were known in advance, the optimal strategy would be trivial: identify $i^* = \arg\max_{i \in \{1,2,3\}} p_i$ and toss Coin $i^*$ on all 20 attempts.
+    \item The expected total yield under perfect information would be $20 \times \max(p_1, p_2, p_3)$.
+    \item When probabilities are unknown, an agent must spend tosses testing each coin (\emph{exploration}) to identify the best one, while allocating remaining tosses to the seemingly best coin (\emph{exploitation}).
+\end{itemize}
+
+\subsection{The Exploration vs.\ Exploitation Dilemma}
+In any decision environment with incomplete information, an agent must balance two competing objectives:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Exploitation:} Choosing the action whose current estimated value is highest to maximize immediate performance.
+    \item \textbf{Exploration:} Choosing suboptimal or unfamiliar actions to acquire new information and improve future value estimates.
+\end{itemize}
+
+\paragraph{Practical Applications of the Bandit Problem:}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{On-line Advertising (Template Optimization):} Selecting among multiple website banners or layout templates. Each display corresponds to pulling an arm; a user click corresponds to a reward of 1, while an ignored ad gives 0.
+    \item \textbf{Clinical Trials:} Allocating experimental medical treatments among patients. The trial must balance discovering which drug is most effective against treating the current cohort of patients effectively.
+    \item \textbf{Network Routing:} Routing data packets over multiple channels with unknown and time-varying latency and packet drop rates.
+    \item \textbf{Game Playing and Control:} Deciding which branches of a search tree or which control actions deserve further simulation effort.
+\end{itemize}
+
+\subsection{Formal Problem Formulation: Stochastic $k$-Armed Bandit}
+
+The classical slot machine (historically termed a ``one-armed bandit'' because of its lever and tendency to strip players of money) is generalized to $k$ levers:
+
+\begin{itemize}[leftmargin=1.5em]
+    \item Let $\mathcal{A} = \{1, 2, \dots, k\}$ be the set of $k$ distinct arms (actions).
+    \item When pulled at discrete time step $t \in \{1, 2, \dots\}$, arm $a \in \mathcal{A}$ generates a stochastic reward $R_t$ drawn independently from a stationary probability distribution.
+    \item In the Bernoulli bandit setting, rewards are binary ($R_t \in \{0, 1\}$):
+    \begin{equation}
+        \text{reward}(a) = \begin{cases}
+            1 & \text{with probability } p_a \\
+            0 & \text{with probability } 1 - p_a
+        \end{cases}
+    \end{equation}
+    \item The expected reward of arm $a$ is:
+    \begin{equation}
+        \mathbb{E}[\text{reward}(a)] = 1 \cdot p_a + 0 \cdot (1 - p_a) = p_a
+    \end{equation}
+    \item The highest expected reward among all available arms is denoted by:
+    \begin{equation}
+        p^* = \max_{a \in \mathcal{A}} p_a
+    \end{equation}
+    \item \textbf{Objective:} Maximize the expected cumulative reward over a finite time horizon $T$:
+    \begin{equation}
+        \max \;\; \mathbb{E}\left[ \sum_{t=1}^T R_t \right]
+    \end{equation}
+\end{itemize}
+
+\subsection{Action-Value Concepts and Estimation}
+For any general reward distribution, we define the true value of an action $a$, denoted $q_*(a)$, as the expected reward given that action $a$ is selected:
+\begin{equation}
+    q_*(a) := \mathbb{E}[R_t \mid A_t = a]
+\end{equation}
+For the Bernoulli bandit, $q_*(a) = p_a$.
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{The Ideal Scenario:} If all true action values $\{q_*(a)\}_{a \in \mathcal{A}}$ were known with certainty, solving the problem is trivial: simply choose the action with the maximal value at every step:
+    \begin{equation}
+        a^* = \arg\max_{a \in \mathcal{A}} q_*(a)
+    \end{equation}
+    \item \textbf{The Fundamental Challenge:} The agent does not know $q_*(a)$ beforehand.
+    \item \textbf{Action-Value Estimates:} At each time step $t$, the agent maintains an estimate $Q_t(a)$ of the true value $q_*(a)$.
+    \item \textbf{Goal of Learning Algorithms:} Design action selection rules and estimation techniques such that:
+    \begin{equation}
+        Q_t(a) \approx q_*(a) \quad \text{for relevant actions } a \in \mathcal{A}
+    \end{equation}
+    while minimizing the regret incurred from selecting suboptimal actions during learning.
+\end{itemize}
+
+\section*{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Reinforcement Learning Fundamentals:} Characterized by trial-and-error interaction, state transitions driven by actions, and learning from scalar reward signals over time.
+    \item \textbf{Immediate vs.\ Long-Term Reward:} In games like Chess, short-term rewards do not guarantee success; planning and credit assignment over delayed rewards are essential.
+    \item \textbf{Dynamic Programming vs.\ RL:} DP requires a complete model (including transition probabilities of the environment/opponent), whereas RL can operate without prior knowledge through direct experience.
+    \item \textbf{Model-Based vs.\ Model-Free:} Tic-Tac-Toe allows trivial lookahead to successor states (model-based), whereas massive state spaces such as Backgammon ($\approx 10^{20}$ states) necessitate function approximation (neural networks) and model-free temporal difference updates.
+    \item \textbf{The Multi-Armed Bandit:} Represents the pure exploration--exploitation trade-off in a single-state setting.
+    \item \textbf{Action Values:} The true value $q_*(a) = \mathbb{E}[R_t \mid A_t = a]$ is unknown; the agent must maintain estimates $Q_t(a)$ that converge toward $q_*(a)$ without sacrificing excessive cumulative reward.
+\end{itemize}
+
+\end{document}
