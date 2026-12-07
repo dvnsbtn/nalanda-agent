@@ -24,11 +24,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # scheduled runs have no inputs, so fall back to one lecture
+      MAX_LECTURES: ${{ inputs.max || '1' }}
     steps:
       - uses: actions/checkout@v6
 
       - name: Install LaTeX
-        if: github.event_name != 'push' && inputs.max != '0'
+        if: github.event_name != 'push' && env.MAX_LECTURES != '0'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -41,12 +44,12 @@ jobs:
           venv/bin/pip install -r requirements.txt
 
       - name: Write new notes
-        if: github.event_name != 'push' && inputs.max != '0'
+        if: github.event_name != 'push' && env.MAX_LECTURES != '0'
         continue-on-error: true
         env:
           NALANDA_TOKEN: ${{ secrets.NALANDA_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MAX_LECTURES_PER_RUN: ${{ inputs.max || '1' }}
+          MAX_LECTURES_PER_RUN: ${{ env.MAX_LECTURES }}
         run: |
           if [ -n "${{ inputs.course }}" ]; then
             venv/bin/python agent.py --course "${{ inputs.course }}"
@@ -55,7 +58,7 @@ jobs:
           fi
 
       - name: Save notes to the repo
-        if: github.event_name != 'push' && inputs.max != '0'
+        if: github.event_name != 'push' && env.MAX_LECTURES != '0'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
