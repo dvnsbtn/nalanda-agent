@@ -1,0 +1,372 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}{Example}[section]
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: Multi-Armed Bandits}
+\author{\textbf{Lecturer:} Dr.~Prashant Trivedi \\
+\textbf{Institution:} BITS Pilani, Department of Computer Science and Information Systems}
+\date{August 8, 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction to Stochastic Multi-Armed Bandits}
+
+The Multi-Armed Bandit (MAB) problem is a foundational framework in reinforcement learning that models decision-making under uncertainty without delayed consequences or state transitions. It captures the essential trade-off between acquiring new information and maximizing immediate performance.
+
+\subsection{Problem Formulation}
+
+Consider an agent facing an environment with a set $\mathcal{A}$ of $k$ distinct choices, called \emph{arms} or \emph{actions}.
+\begin{itemize}[leftmargin=1.5em]
+    \item Let $\mathcal{A} = \{1, 2, \dots, k\}$ denote the set of available arms.
+    \item At each discrete decision step, pulling an arm $a \in \mathcal{A}$ yields a stochastic reward drawn independently from a stationary probability distribution specific to arm $a$.
+    \item In the standard Bernoulli bandit setting, each arm $a \in \mathcal{A}$ is parameterized by an unknown success probability $p_a \in [0, 1]$. The reward distribution is:
+    \begin{equation}
+        \text{reward}(a) = 
+        \begin{cases}
+            1 & \text{with probability } p_a, \\
+            0 & \text{with probability } 1 - p_a.
+        \end{cases}
+        \label{eq:bernoulli_reward}
+    \end{equation}
+    \item The expected (mean) reward of arm $a$ is:
+    \begin{equation}
+        \mathbb{E}[\text{reward}(a)] = 1 \cdot p_a + 0 \cdot (1 - p_a) = p_a.
+    \end{equation}
+    \item The optimal arm is the one with the maximum mean reward:
+    \begin{equation}
+        p^* = \max_{a \in \mathcal{A}} p_a.
+    \end{equation}
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[xscale=1.2, yscale=3]
+        % Axes
+        \draw[->, thick] (0,0) -- (0,1.15) node[above] {Reward mean $p_a$};
+        \draw[thick] (-0.1, 0) -- (5.5, 0) node[right] {Arms};
+        \draw (-0.05, 1) -- (0.05, 1) node[left=4pt] {$1$};
+        \draw (-0.05, 0) -- (0.05, 0) node[left=4pt] {$0$};
+
+        % Arms vertical bars
+        \foreach \x/\p/\label in {1/0.8/1, 2/0.25/2, 3/0.55/3, 4/0.92/4, 5/0.4/5} {
+            \draw[gray!40, line width=4pt] (\x, 0) -- (\x, 1);
+            \draw[blue!70!black, line width=3pt] (\x-0.2, \p) -- (\x+0.2, \p);
+            \node[below] at (\x, 0) {Arm $\label$};
+            \node[above=2pt, font=\small] at (\x, \p) {$p_{\label}$};
+        }
+        % Highest arm mark
+        \node[above=8pt, red!80!black, font=\bfseries] at (4, 0.92) {$p^* = p_4$};
+        \draw[->, >=stealth, red!80!black, thick] (4, 1.08) -- (4, 0.96);
+    \end{tikzpicture}
+    \caption{Visual representation of a $k$-armed bandit ($k=5$). Each vertical slider represents an arm $a$, with its horizontal tick indicating the mean reward $p_a \in [0, 1]$. The arm with the highest expected reward is denoted $p^*$.}
+    \label{fig:bandit_arms}
+\end{figure}
+
+\subsection{Objective}
+The objective of the learning agent is to select a sequence of actions over a horizon of length $T$ so as to maximize the cumulative expected reward:
+\begin{equation}
+    \max \ \mathbb{E}\left[\sum_{t=0}^{T-1} R_t\right],
+\end{equation}
+where $R_t$ denotes the reward obtained at time step $t$.
+
+\section{Action Values and the Exploration-Exploitation Dilemma}
+
+\subsection{Action Value Definition}
+
+\begin{definition}[True Action Value]
+The true value of an action $a$, denoted $q_*(a)$, is defined as the expected reward given that action $a$ is selected:
+\begin{equation}
+    q_*(a) := \mathbb{E}[R_t \mid A_t = a].
+    \label{eq:action_value}
+\end{equation}
+In the Bernoulli bandit setting, $q_*(a) = p_a$.
+\end{definition}
+
+If the agent had complete prior knowledge of $q_*(a)$ for all $a \in \mathcal{A}$, the problem would be trivial: at every time step $t$, the agent would simply pick the arm with the highest value:
+\begin{equation}
+    A_t = \arg\max_{a \in \mathcal{A}} q_*(a).
+\end{equation}
+
+\subsection{The Challenge: Uncertainty and Value Estimation}
+
+In practice, the true values $\{q_*(a)\}_{a \in \mathcal{A}}$ are unknown. The agent only maintains an empirical estimate of the value of each action at time step $t$, denoted $Q_t(a)$.
+\begin{itemize}[leftmargin=1.5em]
+    \item Ideally, the agent seeks to make the estimate $Q_t(a)$ converge to the true value $q_*(a)$ for all arms.
+    \item At any decision point $t$, at least one arm has the maximum estimated value. Any such arm is termed a \textbf{greedy action}:
+    \begin{equation}
+        a_t^{\text{greedy}} \in \arg\max_{a \in \mathcal{A}} Q_t(a).
+    \end{equation}
+\end{itemize}
+
+\subsection{The Exploration-Exploitation Trade-Off}
+
+When selecting an action, the agent always faces an inherent dilemma:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Exploitation:} Choosing the greedy action. Exploiting is the optimal choice for maximizing the expected reward on the \emph{immediate next step}, given current beliefs.
+    \item \textbf{Exploration:} Choosing a non-greedy action. Exploring sacrifices immediate reward in the short term to gain information about arms whose values are uncertain. This refined knowledge may reveal superior arms, thereby producing greater cumulative reward in the \emph{long run}.
+\end{itemize}
+
+The decision of whether to explore or exploit depends in a complex manner on:
+\begin{enumerate}[leftmargin=1.5em]
+    \item The precise values of current estimates $Q_t(a)$;
+    \item The degree of uncertainty (variance or confidence intervals) associated with each estimate;
+    \item The remaining horizon (number of steps left in the budget $T$). If many steps remain, exploration is highly valuable; if only one step remains, exploration is useless.
+\end{enumerate}
+
+While sophisticated methods exist to balance exploration and exploitation (such as Bayesian methods or Gittins indices), they often rely on strong assumptions, such as perfect knowledge of prior distributions and stationarity of the environment. These assumptions are easily violated in practical scenarios.
+
+\section{Sample-Average Action-Value Methods}
+
+\subsection{Estimation via Sample Averages}
+
+A natural way to estimate the value of an action is by computing the average of all rewards received from that action up to time step $t$:
+\begin{equation}
+    Q_t(a) = \frac{\text{sum of rewards when action } a \text{ was taken prior to } t}{\text{number of times action } a \text{ was taken prior to } t}.
+    \label{eq:sample_avg_text}
+\end{equation}
+Formally, let $\mathbf{1}_{\{\cdot\}}$ denote the indicator function:
+\begin{equation}
+    Q_t(a) = \frac{\sum_{i=1}^{t-1} R_i \cdot \mathbf{1}_{\{A_i = a\}}}{\sum_{i=1}^{t-1} \mathbf{1}_{\{A_i = a\}}}.
+    \label{eq:sample_avg_formula}
+\end{equation}
+
+\subsection{Boundary Condition and Convergence}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Denominator is zero:} If arm $a$ has never been pulled prior to time $t$ (i.e., $\sum_{i=1}^{t-1} \mathbf{1}_{\{A_i = a\}} = 0$), the estimate is conventionally defined as:
+    \begin{equation}
+        Q_t(a) = 0.
+    \end{equation}
+    \item \textbf{Asymptotic convergence:} As the number of times action $a$ is selected tends to infinity, the Law of Large Numbers (LLN) guarantees that the sample average converges almost surely to the true mean:
+    \begin{equation}
+        Q_t(a) \xrightarrow{\text{a.s.}} q_*(a) \quad \text{as } \sum_{i=1}^{t-1} \mathbf{1}_{\{A_i = a\}} \to \infty.
+    \end{equation}
+\end{itemize}
+This method is known as the \emph{sample-average method}. While simple and intuitive, it is only one possible estimation technique and is not necessarily optimal (for instance, in non-stationary environments where recent rewards should carry higher weight).
+
+\section{Formal Framework and Combinatorics of Bandits}
+
+\subsection{The Interaction Protocol}
+
+Let $T$ denote the total sampling budget, also called the \emph{horizon}. The interaction between the learning algorithm and the bandit instance proceeds in rounds:
+
+\begin{center}
+\fbox{\parbox{0.9\textwidth}{
+\textbf{Bandit Interaction Loop:} \\
+For time steps $t = 0, 1, 2, \dots, T-1$:
+\begin{enumerate}[leftmargin=1.5em]
+    \item Given the observed history:
+    \begin{equation}
+        h^t = (a^0, r^0, a^1, r^1, \dots, a^{t-1}, r^{t-1}),
+    \end{equation}
+    where $h^0 = \emptyset$ is the empty initial history.
+    \item The algorithm selects an arm $a^t \in \mathcal{A}$ to pull.
+    \item The bandit instance returns a reward $r^t \sim \mathcal{D}(a^t)$, drawn independently from the distribution corresponding to arm $a^t$.
+\end{enumerate}
+}}
+\end{center}
+
+\subsection{Deterministic vs.~Randomized Algorithms}
+
+\begin{definition}[Deterministic Algorithm]
+A deterministic bandit algorithm is a sequence of mappings:
+\begin{equation}
+    \pi_t: \mathcal{H}_t \to \mathcal{A},
+\end{equation}
+where $\mathcal{H}_t$ is the set of all possible histories of length $t$.
+\end{definition}
+
+\begin{definition}[Randomized Algorithm]
+A randomized bandit algorithm is a sequence of mappings:
+\begin{equation}
+    \pi_t: \mathcal{H}_t \to \Delta(\mathcal{A}),
+\end{equation}
+where $\Delta(\mathcal{A})$ denotes the set of probability distributions over the arm set $\mathcal{A}$.
+\end{definition}
+
+\subsection{Probability Distribution Over Histories}
+
+A complete run of length $T$ generates a history $h^T = (a^0, r^0, a^1, r^1, \dots, a^{T-1}, r^{T-1})$. By the chain rule of probability, the joint probability of generating a particular history $h^T$ factors as:
+\begin{equation}
+    \mathbb{P}\{h^T\} = \prod_{t=0}^{T-1} \mathbb{P}\{a^t \mid h^t\} \, \mathbb{P}\{r^t \mid a^t\}.
+    \label{eq:history_probability}
+\end{equation}
+This factorization cleanly separates the roles of the agent and the environment:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathbb{P}\{a^t \mid h^t\}$ is decided by the \textbf{algorithm}.
+    \item $\mathbb{P}\{r^t \mid a^t\}$ comes from the \textbf{bandit instance}.
+\end{itemize}
+
+\subsection{Counting the Number of Possible Histories}
+
+Assuming binary rewards $r \in \{0, 1\}$:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Deterministic Algorithm:} At each step $t$, the action $a^t$ is uniquely determined by the prior history $h^t$ (there is only 1 action choice). The environment then returns one of 2 possible reward values ($0$ or $1$). Thus, the history tree branches by a factor of 2 at each step:
+    \begin{equation}
+        \text{Number of possible } T\text{-length histories} = 2^T.
+    \end{equation}
+    \item \textbf{Randomized Algorithm:} At each step $t$, the algorithm can potentially choose any of the $k$ arms. For each chosen arm, the environment can return 2 possible rewards. Hence, there are $k \times 2 = 2k$ possible $(a^t, r^t)$ outcomes at each step:
+    \begin{equation}
+        \text{Number of possible } T\text{-length histories} = (2k)^T.
+    \end{equation}
+\end{itemize}
+
+\section{Action Selection Algorithms}
+
+\subsection{The Pure Greedy Algorithm}
+
+The simplest action selection policy uses the sample-average estimates $Q_t(a)$ and strictly exploits at every step:
+\begin{equation}
+    A_t = \arg\max_{a \in \mathcal{A}} Q_t(a).
+    \label{eq:pure_greedy}
+\end{equation}
+Ties among maximal arms are typically broken arbitrarily or uniformly at random.
+
+\paragraph{Limitations of Pure Greedy:}
+Pure greedy selection is prone to severe failure modes. If the true optimal arm $a^*$ yields a reward of $0$ on its initial sample due to stochastic variance, its estimate becomes $Q(a^*) = 0$. If an inferior arm happens to return $1$ on its first pull, its estimate becomes $1$. The greedy policy will then pull the inferior arm repeatedly, never selecting $a^*$ again, and will never correct its flawed estimate.
+
+\subsection{The $\epsilon$-Greedy Strategy}
+
+To prevent getting stuck on suboptimal actions, the $\epsilon$-greedy method forces ongoing exploration:
+\begin{itemize}[leftmargin=1.5em]
+    \item With probability $1 - \epsilon$, the agent behaves greedily: $A_t = \arg\max_a Q_t(a)$.
+    \item With probability $\epsilon$, the agent explores by selecting an arm uniformly at random from $\mathcal{A}$.
+\end{itemize}
+The parameter $\epsilon \in [0, 1]$ directly controls the degree of exploration.
+
+\paragraph{Asymptotic Guarantees:}
+\begin{itemize}[leftmargin=1.5em]
+    \item Because every arm is chosen with probability at least $\frac{\epsilon}{k}$ at each step, in the limit as $t \to \infty$, every arm will be sampled infinitely many times.
+    \item By the Law of Large Numbers, this guarantees that:
+    \begin{equation}
+        Q_t(a) \to q_*(a) \quad \text{as } t \to \infty, \quad \forall a \in \mathcal{A}.
+    \end{equation}
+    \item Consequently, the probability of selecting the true optimal arm converges to at least $1 - \epsilon + \frac{\epsilon}{k} > 1 - \epsilon$, near to certainty.
+    \item \emph{Caveat:} These are strictly \textbf{asymptotic} guarantees; in finite time horizons, $\epsilon$-greedy algorithms may still incur significant regret.
+\end{itemize}
+
+\subsection{Three Concrete Variants: $\epsilon$G1, $\epsilon$G2, and $\epsilon$G3}
+
+The slides formalize three distinct exploration-exploitation schedules:
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \begin{tabular}{lp{6cm}p{6.5cm}}
+        \toprule
+        \textbf{Algorithm} & \textbf{Exploration Phase} & \textbf{Exploitation Phase} \\
+        \midrule
+        \textbf{$\epsilon$G1} & 
+        For $t \le \epsilon T$: \newline Sample an arm uniformly at random. & 
+        At $t = \lfloor \epsilon T \rfloor$, identify $a^{\text{best}} = \arg\max_a Q_t(a)$. \newline For all $t > \epsilon T$: sample $a^{\text{best}}$. \\
+        \addlinespace
+        \textbf{$\epsilon$G2} & 
+        For $t \le \epsilon T$: \newline Sample an arm uniformly at random. & 
+        For $t > \epsilon T$: sample an arm with highest empirical mean (updating estimates dynamically). \\
+        \addlinespace
+        \textbf{$\epsilon$G3} & 
+        With probability $\epsilon$: \newline Sample an arm uniformly at random. & 
+        With probability $1 - \epsilon$: \newline Sample an arm with highest empirical mean. \\
+        \bottomrule
+    \end{tabular}
+    \caption{Comparison of the three $\epsilon$-greedy variants presented in the lecture.}
+    \label{tab:eps_variants}
+\end{table}
+
+\section{Analysis and Discussion Questions}
+
+\subsection{Question 1: Are $\epsilon$G1, $\epsilon$G2, and $\epsilon$G3 Deterministic or Randomized?}
+All three algorithms ($\epsilon$G1, $\epsilon$G2, $\epsilon$G3) are \textbf{randomized algorithms}:
+\begin{itemize}[leftmargin=1.5em]
+    \item During their exploration phases, $\epsilon$G1 and $\epsilon$G2 sample an arm uniformly at random from $\mathcal{A}$.
+    \item $\epsilon$G3 flips a biased coin with probability $\epsilon$ at every step and samples uniformly at random whenever exploration is triggered.
+    \item Furthermore, when multiple arms share the highest empirical mean during exploitation, ties are broken via randomized selection.
+\end{itemize}
+
+\subsection{Question 2: Performance on a 4-Armed Bandit}
+Consider a 4-armed bandit instance with true means sorted as:
+\begin{equation}
+    p_1 > p_2 > p_3 > p_4.
+\end{equation}
+Let $\bar{p} = \frac{p_1 + p_2 + p_3 + p_4}{4}$ denote the average mean across all 4 arms.
+
+\paragraph{Case A: $\epsilon = 1$ in $\epsilon$G1.}
+When $\epsilon = 1$, the exploration condition $t \le \epsilon T = T$ holds for the entire horizon. The algorithm samples arms uniformly at random at every step $t = 0, \dots, T-1$.
+\begin{itemize}[leftmargin=1.5em]
+    \item The expected reward on any single step is $\mathbb{E}[R_t] = \bar{p} = \frac{1}{4}(p_1 + p_2 + p_3 + p_4)$.
+    \item The total expected reward over the horizon is:
+    \begin{equation}
+        \mathbb{E}[\text{Total Reward}] = T \cdot \bar{p} = \frac{T}{4}(p_1 + p_2 + p_3 + p_4).
+    \end{equation}
+\end{itemize}
+
+\paragraph{Case B: $\epsilon = 0.8$ with Large $T$ in $\epsilon$G1.}
+Under $\epsilon$G1, the budget is split into two phases:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Exploration phase ($t \le 0.8T$):} The algorithm samples uniformly at random for $0.8T$ steps. The expected reward accumulated in this phase is:
+    \begin{equation}
+        \mathbb{E}[R_{\text{explore}}] = 0.8T \cdot \bar{p} = 0.8T \left(\frac{p_1 + p_2 + p_3 + p_4}{4}\right).
+    \end{equation}
+    During this phase, each arm is sampled in expectation $\frac{0.8T}{4} = 0.2T$ times.
+    \item \textbf{Commitment phase ($t > 0.8T$):} Since $T$ is assumed to be relatively large, the number of samples per arm ($0.2T$) is large enough that, by the Law of Large Numbers, the empirical means will concentrate tightly around their true values ($Q(a) \approx p_a$). Because $p_1 > p_2 > p_3 > p_4$, the probability that arm 1 has the highest empirical mean approaches 1:
+    \begin{equation}
+        \mathbb{P}\{a^{\text{best}} = 1\} \approx 1.
+    \end{equation}
+    Hence, for the remaining $0.2T$ steps, the algorithm almost surely pulls Arm 1 exclusively, yielding an expected reward of:
+    \begin{equation}
+        \mathbb{E}[R_{\text{exploit}}] \approx 0.2T \cdot p_1.
+    \end{equation}
+\end{enumerate}
+Summing both phases, the total expected reward is approximately:
+\begin{equation}
+    \mathbb{E}[\text{Total Reward}] \approx 0.8T \left(\frac{p_1 + p_2 + p_3 + p_4}{4}\right) + 0.2T \cdot p_1.
+\end{equation}
+
+\subsection{Question 3: Does $\epsilon$G1 Perform Worse than $\epsilon$G2 on Every Run?}
+\textbf{No, not on each run.}
+While $\epsilon$G2 is generally superior in expectation because it dynamically updates its empirical estimates during exploitation, $\epsilon$G1 does not perform worse on \emph{every individual execution}:
+\begin{itemize}[leftmargin=1.5em]
+    \item Bandits are stochastic systems. On a specific run, $\epsilon$G1 might identify the true best arm $a^*$ at $t = \lfloor \epsilon T \rfloor$ and lock onto it permanently.
+    \item In contrast, $\epsilon$G2, by continuing to update its empirical mean, might pull $a^*$ and suffer a run of consecutive zero rewards (unlucky Bernoulli outcomes). This temporary drop in $Q(a^*)$ could cause $\epsilon$G2 to switch away from the true optimal arm to a suboptimal one for a period, earning a lower realized reward than $\epsilon$G1 on that particular trajectory.
+    \item Therefore, performance comparisons hold in \textbf{expectation}, not on every sample path.
+\end{itemize}
+
+\subsection{Preview: Evaluating Bandit Algorithms}
+The lecture concludes with the open questions for subsequent study:
+\begin{itemize}[leftmargin=1.5em]
+    \item \emph{What is a ``good'' algorithm?}
+    \item \emph{What is the ``best'' algorithm?}
+\end{itemize}
+These motivate the formal study of \textbf{regret} and theoretical lower bounds (such as the Lai--Robbins lower bound) to evaluate algorithm optimality.
+
+\section*{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Bandit Framework:} A $k$-armed bandit formalizes decision-making under uncertainty without state transitions. The objective is to maximize cumulative expected reward over horizon $T$.
+    \item \textbf{Action Values:} The value of an arm is $q_*(a) = \mathbb{E}[R_t \mid A_t = a]$. The sample-average estimator $Q_t(a)$ converges to $q_*(a)$ as pulls approach infinity by the Law of Large Numbers.
+    \item \textbf{Exploration vs.~Exploitation:} Exploitation maximizes immediate one-step reward; exploration gathers data to improve future decisions. Balancing them depends on estimates, uncertainties, and remaining horizon.
+    \item \textbf{History Combinatorics:} In a horizon of $T$ with binary rewards, a deterministic policy can generate at most $2^T$ distinct histories, whereas a randomized policy over $k$ arms can generate $(2k)^T$ histories.
+    \item \textbf{Greedy Failures and $\epsilon$-Greedy Variants:} Pure greedy policies can freeze permanently on suboptimal arms. $\epsilon$-greedy guarantees asymptotic convergence to true values. Variants include explore-then-commit ($\epsilon$G1), explore-then-greedy with updates ($\epsilon$G2), and continuous step-wise $\epsilon$-exploration ($\epsilon$G3).
+\end{itemize}
+
+\end{document}
