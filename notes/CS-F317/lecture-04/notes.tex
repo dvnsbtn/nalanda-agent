@@ -1,0 +1,349 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Multi-Armed Bandits: Action-Value Estimation, Incremental Updates, and Regret Analysis}
+\author{\textbf{Dr.~Prashant Trivedi} \\
+Department of Computer Science and Information Systems \\
+BITS Pilani}
+\date{August 10, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Action-Value Formulation}
+
+The Multi-Armed Bandit (MAB) problem represents the foundational setting for studying the fundamental trade-off between \emph{exploration} (gathering information about arm payoffs) and \emph{exploitation} (maximizing immediate return using current knowledge).
+
+\subsection{Bandit Setting and Bernoulli Rewards}
+Consider a bandit problem with a set of actions (arms) $\mathcal{A} = \{1, 2, \dots, k\}$. At each discrete time step $t \in \{0, 1, 2, \dots\}$, an agent selects an action $A_t = a \in \mathcal{A}$ and receives a numerical reward $R_t \in \mathbb{R}$. 
+
+In the canonical Bernoulli bandit setting, the reward for pulling arm $a$ is binary:
+\begin{equation}
+    \text{reward}(a) = \begin{cases}
+        1 & \text{with probability } p_a, \\
+        0 & \text{with probability } 1 - p_a.
+    \end{cases}
+\end{equation}
+The expected reward for arm $a$ is therefore:
+\begin{equation}
+    \mathbb{E}[\text{reward}(a)] = 1 \cdot p_a + 0 \cdot (1 - p_a) = p_a.
+\end{equation}
+
+\subsection{Action Values and Estimation}
+The true value of an action $a$, denoted $q_*(a)$, is defined as the expected reward given that action $a$ is selected:
+\begin{equation}
+    q_*(a) \triangleq \mathbb{E}[R_t \mid A_t = a] = p_a.
+\end{equation}
+Because the true parameters $\{p_a\}_{a \in \mathcal{A}}$ are unknown to the agent \emph{a priori}, the agent maintains an estimate $Q_t(a)$ of $q_*(a)$ at step $t$. The goal of learning is to ensure that $Q_t(a) \to q_*(a)$ as the action is repeatedly sampled.
+
+The standard sample-average estimator computes the arithmetic mean of all observed rewards obtained from taking action $a$ prior to time step $t$:
+\begin{align}
+    Q_t(a) &= \frac{\text{sum of rewards when action } a \text{ was taken prior to } t}{\text{number of times action } a \text{ was taken prior to } t} \label{eq:sample_avg_concept} \\
+           &= \frac{\sum_{i=1}^{t-1} R_i \cdot \mathbf{1}_{A_i = a}}{\sum_{i=1}^{t-1} \mathbf{1}_{A_i = a}}, \label{eq:sample_avg_formula}
+\end{align}
+where $\mathbf{1}_{E}$ denotes the indicator function of event $E$. If the denominator is zero, $Q_t(a)$ is typically initialized to a default value (e.g., $0$). By the Law of Large Numbers, as an action is selected infinitely many times, $Q_t(a)$ converges almost surely to $q_*(a)$.
+
+\section{The $\epsilon$-Greedy Family of Algorithms}
+
+The parameter $\epsilon \in [0, 1]$ governs the degree of exploration. In a finite-horizon setting with total horizon $T$, three primary variations of $\epsilon$-greedy strategies are considered:
+
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{$\epsilon$-First Static ($\epsilon$G1):}
+    \begin{itemize}[leftmargin=1.5em]
+        \item \emph{Exploration phase:} For steps $t \le \lfloor \epsilon T \rfloor$, pull an arm sampled uniformly at random from $\mathcal{A}$.
+        \item \emph{Commitment:} At step $t = \lfloor \epsilon T \rfloor$, identify the arm with the highest empirical mean:
+        \begin{equation}
+            a^{\text{best}} = \arg\max_{a \in \mathcal{A}} Q_{\lfloor \epsilon T \rfloor}(a).
+        \end{equation}
+        \item \emph{Exploitation phase:} For all remaining steps $t > \lfloor \epsilon T \rfloor$, pull only $a^{\text{best}}$ without further updates.
+    \end{itemize}
+
+    \item \textbf{$\epsilon$-First Dynamic ($\epsilon$G2):}
+    \begin{itemize}[leftmargin=1.5em]
+        \item \emph{Exploration phase:} For steps $t \le \lfloor \epsilon T \rfloor$, sample an arm uniformly at random.
+        \item \emph{Exploitation phase:} For steps $t > \lfloor \epsilon T \rfloor$, repeatedly sample the arm that currently has the highest empirical mean, continuing to update empirical means as rewards are received.
+    \end{itemize}
+
+    \item \textbf{Standard $\epsilon$-Greedy ($\epsilon$G3):}
+    \begin{itemize}[leftmargin=1.5em]
+        \item Interleaves exploration and exploitation across all steps $t = 0, 1, \dots, T-1$.
+        \item At each step $t$:
+        \begin{equation}
+            A_t = \begin{cases}
+                \arg\max_{a \in \mathcal{A}} Q_t(a) & \text{with probability } 1 - \epsilon \quad (\text{exploitation}), \\
+                \text{uniform random action from } \mathcal{A} & \text{with probability } \epsilon \quad (\text{exploration}).
+            \end{cases}
+        \end{equation}
+    \end{itemize}
+\end{enumerate}
+
+\section{Incremental Implementation of Action-Value Estimates}
+
+\subsection{Motivation and Derivation}
+Directly evaluating Equation~\eqref{eq:sample_avg_concept} requires storing the entire history of rewards for each action. This would cause memory and per-step computation to scale linearly with time ($O(t)$). To achieve $O(1)$ constant memory and computation, action values are updated incrementally.
+
+Let an action $a$ be fixed, and let $R_1, R_2, \dots, R_{n-1}$ denote the sequence of rewards observed when this action was chosen. Its estimate after $n-1$ selections is:
+\begin{equation}
+    Q_n = \frac{R_1 + R_2 + \dots + R_{n-1}}{n-1}.
+\end{equation}
+Upon receiving the $n$-th reward $R_n$, the new estimate $Q_{n+1}$ is derived as:
+\begin{align}
+    Q_{n+1} &= \frac{R_1 + R_2 + \dots + R_{n-1} + R_n}{n} \nonumber \\
+            &= \frac{1}{n} \left( R_n + \sum_{i=1}^{n-1} R_i \right) \nonumber \\
+            &= \frac{1}{n} \left( R_n + (n - 1) \cdot \frac{1}{n - 1} \sum_{i=1}^{n-1} R_i \right) \nonumber \\
+            &= \frac{1}{n} \left( R_n + (n - 1) Q_n \right) \nonumber \\
+            &= \frac{1}{n} \left( R_n + n Q_n - Q_n \right) \nonumber \\
+            &= Q_n + \frac{1}{n}(R_n - Q_n). \label{eq:incremental_sample_average}
+\end{align}
+
+\subsection{General Incremental Update Rule}
+Equation~\eqref{eq:incremental_sample_average} conforms to the general stochastic approximation template ubiquitous in reinforcement learning:
+\begin{equation}
+    \textbf{New Estimate} \leftarrow \textbf{Old Estimate} + \textbf{StepSize} \cdot \big[ \textbf{Target} - \textbf{Old Estimate} \big].
+\end{equation}
+In this formulation:
+\begin{itemize}
+    \item $\big[ \text{Target} - \text{Old Estimate} \big] = (R_n - Q_n)$ represents the \emph{estimation error}.
+    \item The estimate is corrected by taking a step towards the target.
+    \item The target $R_n$ indicates the desirable direction of update, although individual observations may be noisy.
+    \item The step size $\alpha_n = \frac{1}{n}$ determines how much weight is given to the error.
+\end{itemize}
+
+\subsection{Pseudocode: $\epsilon$-Greedy Bandit with Incremental Updates}
+
+Algorithm~\ref{alg:egreedy} presents the complete procedural loop for a $k$-armed bandit using standard $\epsilon$-greedy action selection and incremental updates.
+
+\begin{algorithm}[H]
+\caption{$\epsilon$-Greedy Action-Value Method with Incremental Updates}
+\label{alg:egreedy}
+\begin{algorithmic}[1]
+\State \textbf{Initialize:} For each arm $a = 1, \dots, k$:
+\State \quad $Q(a) \leftarrow 0$
+\State \quad $N(a) \leftarrow 0$
+\Loop \ \textbf{forever}
+    \State With probability $1 - \epsilon$:
+    \State \quad $A \leftarrow \arg\max_a Q(a)$ \Comment{Break ties arbitrarily}
+    \State With probability $\epsilon$:
+    \State \quad $A \leftarrow \text{random action from } \{1, \dots, k\}$
+    \State $R \leftarrow \text{bandit}(A)$
+    \State $N(A) \leftarrow N(A) + 1$
+    \State $Q(A) \leftarrow Q(A) + \frac{1}{N(A)} [R - Q(A)]$
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Tracking Nonstationary Problems}
+In nonstationary environments, reward probabilities change over time. Giving equal weight to all historical samples is unsuitable because past observations become obsolete. Instead, a constant step-size parameter $\alpha \in (0, 1]$ is used:
+\begin{equation}
+    Q_{n+1} = Q_n + \alpha [R_n - Q_n].
+\end{equation}
+Expanding this update recursively yields an exponentially decaying recency-weighted average:
+\begin{align}
+    Q_{n+1} &= \alpha R_n + (1 - \alpha) Q_n \nonumber \\
+            &= \alpha R_n + (1 - \alpha)\big[\alpha R_{n-1} + (1 - \alpha)Q_{n-1}\big] \nonumber \\
+            &= (1 - \alpha)^n Q_1 + \sum_{i=1}^n \alpha (1 - \alpha)^{n-i} R_i. \label{eq:recency_weighted}
+\end{align}
+The sum of the effective weights equals 1:
+\begin{equation}
+    (1 - \alpha)^n + \sum_{i=1}^n \alpha(1 - \alpha)^{n-i} = (1 - \alpha)^n + \alpha \frac{1 - (1 - \alpha)^n}{1 - (1 - \alpha)} = (1 - \alpha)^n + 1 - (1 - \alpha)^n = 1.
+\end{equation}
+The weight assigned to reward $R_i$ decays exponentially as $(1 - \alpha)^{n-i}$ as new observations are gathered.
+
+\subsubsection{Convergence Conditions (Robbins-Monro Theorem)}
+When the step size is allowed to vary with the count $n$, written $\alpha_n(a)$, stochastic approximation theory guarantees almost sure convergence to the true value if and only if:
+\begin{align}
+    \sum_{n=1}^\infty \alpha_n(a) &= \infty \quad \text{(steps are large enough to overcome arbitrary initial conditions)}, \label{eq:rm1} \\
+    \sum_{n=1}^\infty \alpha_n^2(a) &< \infty \quad \text{(steps become small enough to ensure convergence despite noise)}. \label{eq:rm2}
+\end{align}
+\begin{itemize}
+    \item The sample-average step size $\alpha_n = \frac{1}{n}$ satisfies both conditions, since the harmonic series diverges ($\sum \frac{1}{n} = \infty$) and the sum of squared reciprocals converges ($\sum \frac{1}{n^2} = \frac{\pi^2}{6} < \infty$).
+    \item A constant step size $\alpha_n = \alpha$ satisfies Equation~\eqref{eq:rm1} but violates Equation~\eqref{eq:rm2}. Consequently, it does not converge to a single fixed point but continually adapts to nonstationary reward distributions.
+\end{itemize}
+
+\section{Performance Evaluation and Regret}
+
+\subsection{Performance Benchmarks}
+To evaluate a bandit algorithm over a set of arms $\mathcal{A}$ with true success probabilities $\{p_a\}_{a \in \mathcal{A}}$, three baseline values are defined:
+\begin{itemize}
+    \item \textbf{Minimum achievable expected reward:}
+    \begin{equation}
+        p_{\min} = \min_{a \in \mathcal{A}} p_a.
+    \end{equation}
+    \item \textbf{Maximum achievable expected reward (optimal arm):}
+    \begin{equation}
+        p^* = \max_{a \in \mathcal{A}} p_a.
+    \end{equation}
+    \item \textbf{Expected reward under uniform random selection:}
+    \begin{equation}
+        p_{\text{avg}} = \frac{1}{|\mathcal{A}|} \sum_{a \in \mathcal{A}} p_a.
+    \end{equation}
+\end{itemize}
+
+\subsection{Visualising the Learning Curve}
+A typical learning algorithm begins with little knowledge and pulls arms near the random baseline $p_{\text{avg}}$. As it identifies better arms, its expected reward $\mathbb{E}[R_t]$ increases over time towards $p^*$, as illustrated below:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.95]
+    % Axes
+    \draw[->, thick] (0, 0) -- (8.5, 0) node[below right] {$t$};
+    \draw[->, thick] (0, 0) -- (0, 5.2) node[above left] {$\mathbb{E}[R_t]$};
+    
+    % Ticks on y-axis
+    \draw (0, 0) node[left] {$0$};
+    \draw (0, 1.2) node[left] {$p_{\min}$};
+    \draw (0, 2.3) node[left] {$p_{\text{avg}}$};
+    \draw (0, 4.5) node[left] {$p^*$};
+    \draw (0, 5.0) node[left] {$1$};
+    
+    % Horizontal reference lines
+    \draw[dashed, blue!60!black] (0, 1.2) -- (8, 1.2);
+    \draw[dashed, blue!80!black] (0, 2.3) -- (8, 2.3);
+    \draw[thick, blue!50!red] (0, 4.5) -- (8, 4.5);
+    
+    % Learning curve: smooth exponential approach towards p*
+    \draw[domain=0:8, smooth, variable=\x, thick, red!80!black] 
+        plot ({\x}, {4.5 - 2.2*exp(-0.4*\x)});
+    
+    % Shaded regret area between p* and learning curve
+    \fill[red!30, opacity=0.4, domain=0:8, variable=\x]
+        (0, 4.5) -- plot ({\x}, {4.5 - 2.2*exp(-0.4*\x)}) -- (8, 4.5) -- cycle;
+    
+    % Vertical lines indicating regret shading
+    \foreach \x in {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5} {
+        \draw[red!60, thin] (\x, {4.5 - 2.2*exp(-0.4*\x)}) -- (\x, 4.5);
+    }
+    
+    % Horizon T
+    \draw[dashed, black] (8, 0) -- (8, 4.8);
+    \draw (8, 0) node[below] {$T$};
+    
+    % Annotations
+    \draw[<-] (5.5, 4.6) -- (6.5, 5.0) node[right] {$\text{Reg}_T = \text{shaded area}$};
+    \draw[<-] (4.0, 3.8) -- (5.2, 3.4) node[right] {Learning algorithm $\mathbb{E}[R_t]$};
+\end{tikzpicture}
+\end{center}
+
+\subsection{Definition of Cumulative Regret}
+The maximum possible expected cumulative reward achievable over an operating horizon of $T$ time steps is $T p^*$, achieved by an omniscient oracle that always selects the optimal arm. 
+
+An algorithm selecting actions $\{A_t\}_{t=0}^{T-1}$ accumulates expected reward $\sum_{t=0}^{T-1} \mathbb{E}[R_t]$.
+
+\begin{definition}[Expected Cumulative Regret]
+The expected cumulative regret $\text{Reg}_T$ over a horizon $T$ is the difference between the optimal expected return and the actual expected return:
+\begin{equation}
+    \text{Reg}_T = T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t].
+\end{equation}
+\end{definition}
+
+\subsection{Sub-Linear Regret Criterion}
+A desirable learning algorithm must minimize regret. Specifically, we demand:
+\begin{equation}
+    \lim_{T \to \infty} \frac{\text{Reg}_T}{T} = 0.
+\end{equation}
+This condition is called \textbf{sub-linear regret}. It implies that the per-step regret approaches zero as $T \to \infty$, meaning the algorithm's average payoff asymptotically matches the optimal payoff $p^*$. An algorithm with \emph{linear regret} ($\text{Reg}_T = \Omega(T)$) suffers constant non-zero loss per time step and never fully converges to optimal behavior.
+
+\section{Regret Analysis of $\epsilon$-Greedy Algorithms}
+
+We now formally evaluate whether the $\epsilon$-greedy variants achieve sub-linear regret.
+
+\subsection{Analysis of $\epsilon$-First Strategies ($\epsilon$G1 and $\epsilon$G2)}
+The $\epsilon$-first algorithm commits to purely exploratory uniform sampling for the initial $\lfloor \epsilon T \rfloor$ steps, followed by exploitation.
+
+\begin{theorem}
+The $\epsilon$-first strategies $\epsilon\text{G1}$ and $\epsilon\text{G2}$ suffer linear cumulative regret:
+\begin{equation}
+    \text{Reg}_T = \Omega(T).
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+Decompose the cumulative expected reward across the exploration and exploitation phases:
+\begin{align}
+    \text{Reg}_T &= T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t] \nonumber \\
+                &= T p^* - \sum_{t=0}^{\lfloor \epsilon T \rfloor - 1} \mathbb{E}[R_t] - \sum_{t=\lfloor \epsilon T \rfloor}^{T-1} \mathbb{E}[R_t].
+\end{align}
+During exploration ($t < \epsilon T$), arms are pulled uniformly at random, so $\mathbb{E}[R_t] = p_{\text{avg}}$. Hence:
+\begin{equation}
+    \sum_{t=0}^{\lfloor \epsilon T \rfloor - 1} \mathbb{E}[R_t] = \epsilon T p_{\text{avg}}.
+\end{equation}
+During exploitation ($t \ge \epsilon T$), the expected reward cannot exceed the optimal reward: $\mathbb{E}[R_t] \le p^*$. Therefore:
+\begin{equation}
+    \sum_{t=\lfloor \epsilon T \rfloor}^{T-1} \mathbb{E}[R_t] \le (T - \epsilon T) p^*.
+\end{equation}
+Substituting these bounds into the regret expression:
+\begin{align}
+    \text{Reg}_T &\ge T p^* - \epsilon T p_{\text{avg}} - (T - \epsilon T) p^* \nonumber \\
+                &= T p^* - \epsilon T p_{\text{avg}} - T p^* + \epsilon T p^* \nonumber \\
+                &= \epsilon (p^* - p_{\text{avg}}) T \nonumber \\
+                &= \Omega(T).
+\end{align}
+Because $\epsilon > 0$ and $p^* > p_{\text{avg}}$ (for non-trivial problems), the regret grows linearly with $T$. Furthermore, if the horizon is extended to $2T$, the exploratory phase must scale proportionally to $2\epsilon T$, preventing sub-linear regret.
+\end{proof}
+
+\subsection{Analysis of Standard $\epsilon$-Greedy ($\epsilon$G3)}
+In standard $\epsilon$-greedy, exploration continues indefinitely at every time step with fixed probability $\epsilon > 0$.
+
+\begin{theorem}
+Standard $\epsilon$-greedy ($\epsilon\text{G3}$) suffers linear cumulative regret:
+\begin{equation}
+    \text{Reg}_T = \Omega(T).
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+At every step $t$, the agent explores with probability $\epsilon$ and exploits with probability $1 - \epsilon$. The maximum expected reward when exploiting cannot exceed $p^*$, while during an exploratory step the expected reward is $p_{\text{avg}}$. Consequently, the expected reward at any step $t$ satisfies:
+\begin{equation}
+    \mathbb{E}[R_t] \le (1 - \epsilon) p^* + \epsilon p_{\text{avg}}.
+\end{equation}
+Summing this upper bound over all $T$ time steps:
+\begin{align}
+    \text{Reg}_T &= T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t] \nonumber \\
+                &\ge T p^* - \sum_{t=0}^{T-1} \big[ \epsilon p_{\text{avg}} + (1 - \epsilon) p^* \big] \nonumber \\
+                &= T p^* - T \big[ \epsilon p_{\text{avg}} + (1 - \epsilon) p^* \big] \nonumber \\
+                &= T p^* - \epsilon T p_{\text{avg}} - T p^* + \epsilon T p^* \nonumber \\
+                &= \epsilon (p^* - p_{\text{avg}}) T \nonumber \\
+                &= \Omega(T).
+\end{align}
+Thus, standard $\epsilon$-greedy also exhibits linear regret.
+\end{proof}
+
+\begin{remark}[Motivation for Advanced Bandit Algorithms]
+Because $\epsilon\text{G1}$, $\epsilon\text{G2}$, and $\epsilon\text{G3}$ all suffer $\Omega(T)$ linear regret, they do not satisfy the sub-linear criterion $\lim_{T \to \infty} \frac{\text{Reg}_T}{T} = 0$. This failure stems from \emph{uncontrolled exploration}:
+\begin{itemize}
+    \item Fixed-$\epsilon$ exploration samples sub-optimal arms at a constant frequency indefinitely.
+    \item Random exploration treats all non-greedy arms identically, rather than prioritizing arms that are either near-optimal or highly uncertain.
+\end{itemize}
+To achieve logarithmic (and thus sub-linear) regret $O(\log T)$, algorithms must implement \emph{optimism in the face of uncertainty}, leading directly to the \textbf{Upper Confidence Bound (UCB)} family of algorithms.
+\end{remark}
+
+\section*{Key Takeaways}
+\begin{itemize}
+    \item \textbf{Action Values:} The value $q_*(a) = \mathbb{E}[R_t \mid A_t = a]$ is the true mean reward ($p_a$ in Bernoulli bandits), estimated by the sample average $Q_t(a)$.
+    \item \textbf{Incremental Computation:} The incremental update rule $Q_{n+1} = Q_n + \frac{1}{n}(R_n - Q_n)$ avoids storing past rewards, reducing memory and computation to $O(1)$.
+    \item \textbf{General RL Update Form:} The structure $\text{New} \leftarrow \text{Old} + \text{StepSize}[\text{Target} - \text{Old}]$ is fundamental across reinforcement learning.
+    \item \textbf{Nonstationary Tracking:} A constant step-size $\alpha \in (0, 1]$ yields an exponentially decaying recency-weighted average that continuously tracks shifting rewards, violating the second Robbins-Monro convergence condition ($\sum \alpha_n^2 < \infty$) by design.
+    \item \textbf{Sub-Linear Regret:} Cumulative expected regret is defined as $\text{Reg}_T = T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t]$. An algorithm is considered effective only if it achieves sub-linear regret ($\text{Reg}_T / T \to 0$).
+    \item \textbf{Failure of Simple $\epsilon$-Greedy:} Both $\epsilon$-first and fixed $\epsilon$-greedy strategies suffer linear regret $\text{Reg}_T \ge \epsilon(p^* - p_{\text{avg}})T = \Omega(T)$, motivating principled exploration strategies such as UCB.
+\end{itemize}
+
+\end{document}

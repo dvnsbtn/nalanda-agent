@@ -1,0 +1,11 @@
+{
+  "number": 4,
+  "title": "Multi-Armed Bandits: Upper Confidence Bound (UCB)",
+  "source_file": "lec4.pdf",
+  "section": "Multi-armed Bandits",
+  "pages": 27,
+  "created": "2026-12-09T23:44",
+  "major_issues": 0,
+  "minor_issues": 0,
+  "revised": false
+}
