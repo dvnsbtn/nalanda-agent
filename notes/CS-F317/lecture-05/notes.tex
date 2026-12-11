@@ -1,0 +1,306 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{fillbetween}
+\usetikzlibrary{patterns}
+\usepackage{hyperref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+\newtheorem{condition}{Condition}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{Multi-Armed Bandits: Regret Analysis, GLIE, and Lower Bounds}\\
+\large CS F317: Reinforcement Learning}
+\author{Lecturer: Dr.~Prashant Trivedi \\ Department of Computer Science and Information Systems, BITS Pilani}
+\date{August 12, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Performance Metrics}
+
+In a multi-armed bandit problem, an agent faces a set of arms (actions) denoted by $\mathcal{A}$, where $|\mathcal{A}| = k$. When pulled at discrete time step $t$, arm $a \in \mathcal{A}$ yields an unknown reward drawn independently from a stationary distribution with mean $p_a \in [0, 1]$. The objective of the learning agent is to maximize its cumulative expected reward over a time horizon $T$, which is fundamentally equivalent to minimizing its cumulative loss or regret caused by pulling suboptimal arms.
+
+\subsection{Visualising Baseline Performance}
+To evaluate any learning algorithm, we compare its performance against three natural static baselines:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Worst-case baseline:} The minimum expected reward achievable by always pulling the worst arm:
+    \begin{equation}
+        p_{\min} = \min_{a \in \mathcal{A}} p_a.
+    \end{equation}
+    \item \textbf{Optimal baseline (Oracle):} The maximum expected reward achievable if an oracle always pulls the best arm:
+    \begin{equation}
+        p^* = \max_{a \in \mathcal{A}} p_a.
+    \end{equation}
+    \item \textbf{Random baseline:} The expected reward achieved by an agent that selects an arm uniformly at random in each round:
+    \begin{equation}
+        p_{\text{avg}} = \frac{1}{k} \sum_{a \in \mathcal{A}} p_a.
+    \end{equation}
+\end{itemize}
+
+When we plot the instantaneous expected reward $\mathbb{E}[R_t]$ achieved at step $t$ against time $t$, a reasonable learning algorithm starts near or above the random baseline $p_{\text{avg}}$ (during initial exploration) and gradually converges toward the optimal expected reward $p^*$ as it identifies the superior arm.
+
+\section{Regret and Sub-Linearity}
+
+\subsection{Mathematical Definition of Regret}
+The maximum possible expected reward achievable by an omniscient agent over an operating horizon of $T$ time steps is $T p^*$. If our learning algorithm achieves instantaneous rewards $R_t$ at round $t \in \{0, 1, \dots, T-1\}$, its expected cumulative reward over $T$ steps is:
+\begin{equation}
+    \mathbb{E}\left[\sum_{t=0}^{T-1} R_t\right] = \sum_{t=0}^{T-1} \mathbb{E}[R_t].
+\end{equation}
+The \textbf{expected cumulative regret} $\text{Reg}_T$ of the algorithm over horizon $T$ is defined as the shortfall between the optimal reward and the algorithm's expected cumulative reward:
+\begin{equation}
+    \text{Reg}_T = T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t] = \sum_{t=0}^{T-1} \big(p^* - \mathbb{E}[R_t]\big).
+\end{equation}
+
+\subsection{Geometric Interpretation}
+Figure~\ref{fig:regret_curve} illustrates the performance curve of a typical learning algorithm alongside the cumulative regret.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+    \begin{axis}[
+        width=11cm, height=6.2cm,
+        axis lines=left,
+        xlabel={$t$},
+        ylabel={$\mathbb{E}[R_t]$},
+        xmin=0, xmax=10,
+        ymin=0, ymax=1.05,
+        xtick={0, 9.5},
+        xticklabels={$0$, $T$},
+        ytick={0, 0.25, 0.45, 0.9, 1.0},
+        yticklabels={$0$, $p_{\min}$, $p_{\text{avg}}$, $p^*$, $1$},
+        grid=none,
+        domain=0:9.5,
+        samples=100
+    ]
+        % Horizontal references
+        \addplot[dashed, domain=0:9.5, color=gray!70] {0.9};
+        \addplot[blue!60!black, domain=0:9.5, thin] {0.25};
+        \addplot[blue!60!black, domain=0:9.5, thin] {0.45};
+        \draw[dashed, gray!70] (axis cs:9.5,0) -- (axis cs:9.5,0.9);
+
+        % Learning curve and optimal reference line
+        \addplot[name path=learning, domain=0:9.5, thick, teal] {0.9 - 0.45*exp(-0.45*x)};
+        \addplot[name path=optimal, domain=0:9.5, draw=none] {0.9};
+
+        % Shaded regret area with vertical hatching
+        \addplot[pattern=vertical lines, pattern color=purple!50, domain=0:9.5] fill between[of=optimal and learning];
+
+        % Annotations
+        \node[pin={45:{$\text{Reg}_T = \text{cumulative shaded area}$}}] at (axis cs:2.5, 0.77) {};
+        \node[pin={-30:{Learning algorithm $\mathbb{E}[R_t]$}}] at (axis cs:5.0, 0.85) {};
+    \end{axis}
+\end{tikzpicture}
+\caption{Visualization of cumulative regret as the accumulated area between the optimal expected reward $p^*$ and the algorithm's expected instantaneous reward $\mathbb{E}[R_t]$.}
+\label{fig:regret_curve}
+\end{figure}
+
+\subsection{Sub-Linear Regret}
+For a fixed parameter choice, standard $\epsilon$-greedy strategies with constant $\epsilon$ incur continuous exploration penalties of magnitude $\Omega(T)$, resulting in \textbf{linear regret}:
+\begin{equation}
+    \frac{\text{Reg}_T}{T} \ge c > 0 \quad \text{as } T \to \infty.
+\end{equation}
+In contrast, we desire an algorithm whose average loss per step asymptotically vanishes. An algorithm is defined to have \textbf{sub-linear regret} if:
+\begin{equation}
+    \lim_{T \to \infty} \frac{\text{Reg}_T}{T} = 0.
+\end{equation}
+Sub-linear regret guarantees that the agent's average performance per step converges to the optimal reward $p^*$ as time approaches infinity:
+\begin{equation}
+    \lim_{T \to \infty} \frac{1}{T}\sum_{t=0}^{T-1} \mathbb{E}[R_t] = p^*.
+\end{equation}
+
+\section{Necessary and Sufficient Conditions: The GLIE Framework}
+
+To achieve sub-linear regret across all non-degenerate bandit instances, an algorithm must balance exploration and exploitation properly over time. This requirement is formalized by two core conditions known together as \textbf{GLIE} (\textit{Greedy in the Limit with Infinite Exploration}).
+
+Let $\bar{\mathcal{I}}$ denote the class of all bandit problem instances where the expected reward of every arm is strictly less than 1 (i.e., $p_a < 1$ for all $a \in \mathcal{A}$).
+
+\begin{condition}[C1: Infinite Exploration]
+In the limit as $T \to \infty$, every arm $a \in \mathcal{A}$ must almost surely be pulled an infinite number of times:
+\begin{equation}
+    \lim_{T \to \infty} N_a(T) = \infty \quad \text{almost surely, for all } a \in \mathcal{A},
+\end{equation}
+where $N_a(T)$ denotes the number of times arm $a$ has been pulled up to horizon $T$.
+\end{condition}
+
+\begin{proof}[Necessity of Condition C1 (Intuition by Contradiction)]
+Suppose an algorithm pulls some arm $a$ only a finite number of times $U < \infty$ and then permanently stops sampling it. Because the reward distribution is stochastic, the agent cannot be $100\%$ certain based on only $U$ pulls that arm $a$ is suboptimal. 
+
+Specifically, even if arm $a$ were actually the unique optimal arm with mean $p^* \in (0, 1)$, it can produce 0 reward on all $U$ trials with non-zero probability:
+\begin{equation}
+    \mathbb{P}\left(\text{all } U \text{ pulls of } a \text{ yield } 0\right) = (1 - p^*)^U > 0.
+\end{equation}
+Conditioned on this bad event, its sample mean is 0. If the algorithm ceases to explore $a$, it permanently selects an inferior arm whose true mean is $p' < p^*$. Over the remaining $T - U$ steps, the algorithm incurs an expected regret of:
+\begin{equation}
+    (T - U)(p^* - p') = \Theta(T),
+\end{equation}
+yielding an overall expected regret of $\Omega(T)$, which is linear. Hence, infinite exploration of all arms is strictly necessary to avoid being misled by early unrepresentative samples.
+\end{proof}
+
+\begin{condition}[C2: Greedy in the Limit]
+Let $\text{exploit}(T)$ denote the number of pulls up to horizon $T$ that greedily select an arm with the highest empirical reward mean. For sub-linear regret, the fraction of exploitative pulls must asymptotically reach 1:
+\begin{equation}
+    \lim_{T \to \infty} \frac{\mathbb{E}[\text{exploit}(T)]}{T} = 1.
+\end{equation}
+Equivalently, the expected number of purely exploratory pulls must be sub-linear in $T$:
+\begin{equation}
+    \mathbb{E}[\text{explore}(T)] = T - \mathbb{E}[\text{exploit}(T)] = o(T).
+\end{equation}
+\end{condition}
+
+\begin{theorem}[GLIE Equivalence Theorem]
+An algorithm $L$ achieves sub-linear regret on all instances $I \in \bar{\mathcal{I}}$ if and only if it satisfies both Condition C1 and Condition C2 on all $I \in \bar{\mathcal{I}}$:
+\begin{equation}
+    \text{GLIE (C1 and C2)} \iff \text{Sub-linear Regret: } \lim_{T \to \infty} \frac{\text{Reg}_T}{T} = 0.
+\end{equation}
+\end{theorem}
+
+\section{GLIE-ifying \texorpdfstring{$\epsilon$}{epsilon}-Greedy Strategies}
+
+Standard $\epsilon$-greedy algorithms with a constant exploration rate $\epsilon > 0$ explore on an expected $\epsilon T$ rounds, yielding $\mathbb{E}[\text{exploit}(T)] = (1-\epsilon)T$. Thus, they violate Condition C2 and suffer linear regret $\Omega(T)$. To recover sub-linear regret, we must systematically decay the exploration schedule.
+
+\subsection{Strategy 1: \texorpdfstring{$\epsilon_T$}{epsilon\_T}-First Exploration}
+In the $\epsilon_T$-first paradigm, all exploration is carried out up front in an initial exploration phase, after which the algorithm commits purely to exploitation.
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Exploration Schedule:} Choose horizon-dependent parameter:
+    \begin{equation}
+        \epsilon_T = \frac{1}{\sqrt{T}}.
+    \end{equation}
+    \item \textbf{Protocol:} Explore uniformly across all $k$ arms for the first $\epsilon_T \cdot T = \sqrt{T}$ rounds. Thereafter, for the remaining $T - \sqrt{T}$ steps, exclusively exploit the arm with the highest empirical mean.
+    \item \textbf{Verification of C1:} During the exploration phase, each of the $k$ arms receives an expected allocation of:
+    \begin{equation}
+        \frac{\sqrt{T}}{k} = \Theta\left(\frac{\sqrt{T}}{k}\right) \text{ pulls}.
+    \end{equation}
+    Since $\lim_{T \to \infty} \frac{\sqrt{T}}{k} = \infty$, each arm is sampled infinitely often with high probability, satisfying C1.
+    \item \textbf{Verification of C2:} The expected number of exploitation pulls satisfies:
+    \begin{equation}
+        \mathbb{E}[\text{exploit}(T)] \ge T - \sqrt{T}.
+    \end{equation}
+    Dividing by $T$ yields:
+    \begin{equation}
+        \lim_{T \to \infty} \frac{\mathbb{E}[\text{exploit}(T)]}{T} \ge \lim_{T \to \infty} \left(1 - \frac{1}{\sqrt{T}}\right) = 1,
+    \end{equation}
+    satisfying C2.
+\end{itemize}
+
+\subsection{Strategy 2: \texorpdfstring{$\epsilon_t$}{epsilon\_t}-Greedy with Decaying Parameter}
+Instead of separating exploration and exploitation into two distinct phases, we can interleave them dynamically across time using a step-dependent decay rate.
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Decay Rule:} At each step $t \in \{0, 1, \dots, T-1\}$, set:
+    \begin{equation}
+        \epsilon_t = \frac{1}{t + 1}.
+    \end{equation}
+    \item \textbf{Protocol:} At time step $t$, explore uniformly at random with probability $\epsilon_t$, and exploit the current empirical best arm with probability $1 - \epsilon_t$.
+    \item \textbf{Verification of C1:} The expected number of exploratory pulls allocated to any arm $a$ over horizon $T$ is given by the harmonic sum:
+    \begin{equation}
+        \sum_{t=0}^{T-1} \frac{\epsilon_t}{k} = \sum_{t=0}^{T-1} \frac{1}{k(t+1)} = \frac{1}{k} \sum_{m=1}^{T} \frac{1}{m} = \Theta\left(\frac{\log T}{k}\right).
+    \end{equation}
+    Because the harmonic series diverges ($\lim_{T \to \infty} \log T = \infty$), each arm receives infinitely many pulls with high probability, satisfying C1.
+    \item \textbf{Verification of C2:} The total expected number of exploration pulls is $\sum_{t=0}^{T-1} \epsilon_t = \Theta(\log T)$. Consequently:
+    \begin{equation}
+        \mathbb{E}[\text{exploit}(T)] \ge T - \Theta(\log T),
+    \end{equation}
+    which implies:
+    \begin{equation}
+        \lim_{T \to \infty} \frac{\mathbb{E}[\text{exploit}(T)]}{T} \ge \lim_{T \to \infty} \left(1 - \frac{\Theta(\log T)}{T}\right) = 1,
+    \end{equation}
+    satisfying C2.
+\end{itemize}
+
+\subsection{Comparative Analysis of Exploration Decay Rates}
+Table~\ref{tab:epsilon_comparison} summarizes how the choice of $\epsilon_t$ influences the GLIE conditions and asymptotic regret.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Schedule $\epsilon_t$} & \textbf{Total Exploration} & \textbf{C1 Satisfied?} & \textbf{C2 Satisfied?} & \textbf{Regret Order} \\
+\midrule
+Constant $\epsilon$ & $\Theta(T)$ & Yes ($\infty$ pulls) & \textbf{No} ($\frac{\text{exploit}}{T} \to 1 - \epsilon$) & Linear $\Omega(T)$ \\
+$\frac{1}{(t+1)^2}$ & $\sum \frac{1}{t^2} = \frac{\pi^2}{6} < \infty$ & \textbf{No} (Finite pulls) & Yes ($\frac{\text{exploit}}{T} \to 1$) & Linear $\Omega(T)$ \\
+$\frac{1}{\sqrt{t+1}}$ & $\Theta(\sqrt{T})$ & Yes & Yes & Sub-linear $\mathcal{O}(\sqrt{T})$ \\
+$\frac{1}{t+1}$ & $\Theta(\log T)$ & Yes & Yes & Logarithmic $\mathcal{O}(\log T)$ \\
+\bottomrule
+\end{tabular}
+\caption{Comparison of different exploration decay functions $\epsilon_t$.}
+\label{tab:epsilon_comparison}
+\end{table}
+
+\paragraph{Why does $\epsilon_t = \frac{1}{(t+1)^2}$ fail?}
+Because $\sum_{t=1}^\infty \frac{1}{t^2} = \frac{\pi^2}{6} < \infty$, the total expected number of exploration pulls across all arms is strictly bounded by a constant. Thus, with positive probability, suboptimal empirical estimates freeze permanently, leading to failure of C1 and linear regret $\Omega(T)$.
+
+\section{Fundamental Limits: The Lai--Robbins Lower Bound}
+
+\subsection{Motivation}
+Can an algorithm achieve zero regret? An algorithm that simply commits to arm 3 forever without exploring incurs zero regret on instances where arm 3 happens to be optimal. However, on any instance where arm 3 is suboptimal, it incurs catastrophic linear regret $\Omega(T)$. 
+
+Therefore, our interest lies in \textbf{consistent} algorithms that perform well across all possible bandit instances in $\bar{\mathcal{I}}$, without prior knowledge of which arm is best.
+
+\subsection{The Lai--Robbins Theorem}
+In their seminal 1985 paper, Tze Leung Lai and Herbert Robbins established the theoretical lower bound on cumulative regret for any consistent bandit algorithm.
+
+\begin{theorem}[Lai \& Robbins, 1985]
+Let $L$ be a consistent algorithm such that for every bandit instance $I \in \bar{\mathcal{I}}$ and for every $\alpha > 0$:
+\begin{equation}
+    \text{Reg}_T(L, I) = o(T^\alpha) \quad \text{as } T \to \infty.
+\end{equation}
+Then, for every instance $I \in \bar{\mathcal{I}}$, the cumulative regret must satisfy:
+\begin{equation}
+    \liminf_{T \to \infty} \frac{\text{Reg}_T}{\ln T} \ge \sum_{a: \Delta_a > 0} \frac{\Delta_a}{\mathrm{KL}(p_a, p^*)},
+\end{equation}
+where:
+\begin{itemize}[leftmargin=2em]
+    \item $\Delta_a = p^* - p_a > 0$ is the suboptimality gap of arm $a$.
+    \item $\mathrm{KL}(p_a, p^*)$ is the Kullback--Leibler (KL) divergence between reward distributions with means $p_a$ and $p^*$. For Bernoulli rewards, it is given by:
+    \begin{equation}
+        \mathrm{KL}(p_a, p^*) = p_a \ln\left(\frac{p_a}{p^*}\right) + (1 - p_a) \ln\left(\frac{1 - p_a}{1 - p^*}\right).
+    \end{equation}
+\end{itemize}
+\end{theorem}
+
+\subsection{Key Implications of the Bound}
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Logarithmic Rate is Optimal:} The lower bound proves that any algorithm that avoids polynomial regret on all instances must suffer at least logarithmic cumulative regret $\Omega(\ln T)$.
+    \item \textbf{Instance-Dependent Nature:} The constant multiplying $\ln T$ is not a global worst-case constant; it depends intrinsically on the specific instance parameters:
+    \begin{itemize}
+        \item As an arm becomes closer to optimal ($\Delta_a \to 0$), distinguishing it from the optimal arm requires more samples, since $\mathrm{KL}(p_a, p^*) \approx \frac{\Delta_a^2}{2 p^*(1 - p^*)}$ by Taylor expansion, making the number of pulls $\frac{1}{\mathrm{KL}(p_a, p^*)} = \mathcal{O}(1/\Delta_a^2)$.
+    \end{itemize}
+    \item \textbf{Asymptotic Optimality:} An algorithm is defined as \textbf{asymptotically optimal} if its cumulative regret asymptotically matches the Lai--Robbins bound:
+    \begin{equation}
+        \lim_{T \to \infty} \frac{\text{Reg}_T}{\ln T} = \sum_{a: \Delta_a > 0} \frac{\Delta_a}{\mathrm{KL}(p_a, p^*)}.
+    \end{equation}
+    Algorithms such as Upper Confidence Bound (UCB), KL-UCB, and Thompson Sampling achieve this benchmark.
+\end{enumerate}
+
+\section*{Key Takeaways}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Regret Metric:} Expected cumulative regret measures performance loss relative to an optimal oracle: $\text{Reg}_T = T p^* - \sum_{t=0}^{T-1} \mathbb{E}[R_t]$.
+    \item \textbf{Sub-Linear Criterion:} Sub-linear regret ($\lim_{T \to \infty} \text{Reg}_T/T = 0$) ensures that the agent's average per-round reward converges to the theoretical maximum $p^*$.
+    \item \textbf{The GLIE Principle:} Sub-linear regret is strictly equivalent to satisfying both GLIE conditions:
+    \begin{enumerate}
+        \item \textbf{C1 (Infinite Exploration):} Every arm is pulled infinitely often almost surely as $T \to \infty$.
+        \item \textbf{C2 (Greedy in the Limit):} The proportion of greedy exploitation pulls approaches 1 as $T \to \infty$.
+    \end{enumerate}
+    \item \textbf{Fixing $\epsilon$-Greedy:} Setting $\epsilon_T = 1/\sqrt{T}$ or $\epsilon_t = 1/(t+1)$ guarantees GLIE compliance and sub-linear regret. Choosing $\epsilon_t \propto 1/(t+1)^2$ under-explores and fails C1.
+    \item \textbf{Lai--Robbins Lower Bound:} Any consistent bandit algorithm must suffer at least $\Omega(\ln T)$ cumulative regret, scaled inversely by the KL divergence between suboptimal arms and the optimal arm.
+\end{itemize}
+
+\end{document}

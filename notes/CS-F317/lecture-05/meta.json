@@ -1,0 +1,11 @@
+{
+  "number": 5,
+  "title": "Multi-Armed Bandits: Thompson Sampling",
+  "source_file": "lec5.pdf",
+  "section": "Multi-armed Bandits",
+  "pages": 25,
+  "created": "2026-12-11T01:59",
+  "major_issues": 0,
+  "minor_issues": 0,
+  "revised": false
+}
