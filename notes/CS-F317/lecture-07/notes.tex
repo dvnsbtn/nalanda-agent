@@ -1,0 +1,332 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Policy Gradient Methods: The Policy-Gradient Theorem and REINFORCE}
+\author{\textbf{Dr.~Prashant Trivedi} \\ Department of Computer Science and Information Systems \\ BITS Pilani}
+\date{Lecture Notes --- October 26, 2026}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1.5em}
+
+\section{Recap: Direct Policy Parameterisation}
+
+In value-based reinforcement learning (such as Q-learning or Sarsa), policies are generated implicitly by selecting actions greedily or $\epsilon$-greedily with respect to estimated action values $q(s, a)$. In contrast, \textbf{policy gradient methods} parameterise the policy directly.
+
+\begin{itemize}[leftmargin=1.8em]
+    \item \textbf{Parameterised Policy:} Let $\boldsymbol{\theta} \in \mathbb{R}^{d'}$ be a parameter vector. The policy is written as:
+    \begin{equation}
+        \pi(a \mid s, \boldsymbol{\theta}) = \Pr(A_t = a \mid S_t = s, \boldsymbol{\theta}_t = \boldsymbol{\theta}),
+    \end{equation}
+    representing the probability of taking action $a$ given state $s$ under parameters $\boldsymbol{\theta}$.
+    
+    \item \textbf{Soft-Max Action Preferences:} A standard parameterisation for discrete action spaces defines real-valued preferences $h(s, a, \boldsymbol{\theta})$ for each state-action pair, setting action probabilities via the softmax distribution:
+    \begin{equation}
+        \pi(a \mid s, \boldsymbol{\theta}) \propto e^{h(s, a, \boldsymbol{\theta})} \implies \pi(a \mid s, \boldsymbol{\theta}) = \frac{e^{h(s, a, \boldsymbol{\theta})}}{\sum_{b} e^{h(s, b, \boldsymbol{\theta})}}.
+    \end{equation}
+    
+    \item \textbf{Smoothness and Stochasticity:} Because the softmax distribution is continuously differentiable with respect to $\boldsymbol{\theta}$, small changes in $\boldsymbol{\theta}$ result in small, smooth changes in action selection probabilities. Furthermore, the policy can approach a deterministic policy if preferences diverge, or maintain exploration by remaining strictly stochastic.
+
+    \item \textbf{Policy Gradient Ascent:} Denoting performance by a scalar objective $J(\boldsymbol{\theta})$, policy parameters are updated in the direction of the gradient:
+    \begin{equation}
+        \boldsymbol{\theta}_{t+1} = \boldsymbol{\theta}_t + \alpha \widehat{\nabla J(\boldsymbol{\theta}_t)},
+    \end{equation}
+    where $\alpha > 0$ is the learning rate, and $\widehat{\nabla J(\boldsymbol{\theta}_t)}$ is an estimate whose expected value is proportional to the true gradient $\nabla J(\boldsymbol{\theta}_t)$.
+\end{itemize}
+
+\subsection{The Fundamental Question}
+The scalar objective $J(\boldsymbol{\theta})$ depends both on the actions selected and on which states the agent visits. However, state transitions depend on the underlying, unknown environment dynamics. How can we compute or estimate $\nabla J(\boldsymbol{\theta})$ without requiring a model of the environment transitions?
+
+---
+
+\section{The Performance Measure and the Core Challenge}
+
+\subsection{Episodic Performance Objective}
+In the episodic formulation, consider a designated, fixed start state $s_0$. The scalar performance of the parameterised policy $\pi_{\boldsymbol{\theta}}$ is defined naturally as the state-value of the initial state:
+\begin{equation}
+    J(\boldsymbol{\theta}) \doteq v_{\pi_{\boldsymbol{\theta}}}(s_0).
+\end{equation}
+When the start state is drawn from an initial distribution $p_0$, the performance is simply $\mathbb{E}_{s_0 \sim p_0}[v_{\pi_{\boldsymbol{\theta}}}(s_0)]$. Here, we analyse the case of a single fixed start state $s_0$.
+
+\subsection{The Underlying Difficulty}
+Evaluating the sensitivity of $J(\boldsymbol{\theta})$ to the parameter vector $\boldsymbol{\theta}$ presents two distinct dependencies:
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Action Selection Dependency:} For any visited state, changing $\boldsymbol{\theta}$ directly alters the probabilities $\pi(a \mid s, \boldsymbol{\theta})$. Because $\pi$ is an analytic function specified by the algorithm designer, computing $\nabla_{\boldsymbol{\theta}}\pi(a \mid s, \boldsymbol{\theta})$ is straightforward.
+    \item \textbf{State Distribution Dependency:} The performance $J(\boldsymbol{\theta})$ also depends heavily on the states visited by the agent. However, state visitation depends both on the policy $\pi$ and on the environment's transition probabilities $p(s', r \mid s, a)$. Crucially, the environment's transition dynamics are unknown to the agent.
+\end{enumerate}
+
+Determining how a modification to $\boldsymbol{\theta}$ influences the long-term state distribution $\mu(s)$ seems to demand explicit knowledge of environmental transitions. The fundamental contribution of the \textbf{Policy-Gradient Theorem} is demonstrating that we do \emph{not} need to compute the derivative of the state distribution.
+
+---
+
+\section{The Policy-Gradient Theorem}
+
+\begin{theorem}[Policy-Gradient Theorem --- Episodic Formulation]
+For any differentiable policy $\pi(a \mid s, \boldsymbol{\theta})$, the gradient of the episodic performance measure $J(\boldsymbol{\theta}) \doteq v_{\pi}(s_0)$ with respect to $\boldsymbol{\theta}$ satisfies:
+\begin{equation}
+    \nabla J(\boldsymbol{\theta}) \propto \sum_{s \in \mathcal{S}} \mu(s) \sum_{a \in \mathcal{A}} q_\pi(s, a) \nabla \pi(a \mid s, \boldsymbol{\theta}),
+    \label{eq:policy_gradient_theorem}
+\end{equation}
+where:
+\begin{itemize}[leftmargin=1.8em]
+    \item $\mu(s)$ is the on-policy distribution of states under $\pi$, representing the fraction of time spent in state $s$ during an episode.
+    \item $q_\pi(s, a)$ is the true action-value function under policy $\pi$.
+    \item The constant of proportionality is the expected episode length. Because this constant is positive and scalar, it can be absorbed directly into the step size $\alpha$.
+\end{itemize}
+\end{theorem}
+
+\subsection{Significance of the Theorem}
+\begin{itemize}[leftmargin=1.8em]
+    \item \textbf{No Derivative of State Visitation:} Most remarkably, no derivative of $\mu(s)$ appears in Equation~\eqref{eq:policy_gradient_theorem}. We do not need to know how parameter changes affect the state visitation distribution.
+    \item \textbf{Model-Free Tractability:} The analytical expression depends exclusively on:
+    \begin{enumerate}
+        \item $\nabla \pi(a \mid s, \boldsymbol{\theta})$, which is computed analytically from the known policy parameterisation.
+        \item $q_\pi(s, a)$, which can be estimated directly from sample trajectories.
+    \end{enumerate}
+    Thus, the policy gradient can be sampled without knowing the transition dynamics of the environment.
+\end{itemize}
+
+---
+
+\section{Proof of the Policy-Gradient Theorem}
+
+The derivation proceeds in three distinct stages: setting up a Bellman-like recursion for the gradient of the value function, unrolling that recursion across all future time steps, and grouping terms into the on-policy state distribution. All gradients $\nabla$ are taken with respect to $\boldsymbol{\theta}$. For compactness, we write $\pi(a \mid s)$ for $\pi(a \mid s, \boldsymbol{\theta})$.
+
+\subsection{Step 1: Establishing a Recursion for $\nabla v_\pi(s)$}
+Recall that the value function can be expressed in terms of action values:
+\begin{equation}
+    v_\pi(s) = \sum_{a} \pi(a \mid s) q_\pi(s, a).
+\end{equation}
+Applying the product rule of vector calculus yields:
+\begin{equation}
+    \nabla v_\pi(s) = \sum_{a} \left[ \nabla \pi(a \mid s) q_\pi(s, a) + \pi(a \mid s) \nabla q_\pi(s, a) \right].
+    \label{eq:v_grad_step1}
+\end{equation}
+Next, we expand the action-value function using the Bellman equation:
+\begin{equation}
+    q_\pi(s, a) = \sum_{s', r} p(s', r \mid s, a) \left[ r + v_\pi(s') \right].
+\end{equation}
+Differentiating both sides with respect to $\boldsymbol{\theta}$, noting that the environment transition and reward dynamics $p(s', r \mid s, a)$ do not depend on $\boldsymbol{\theta}$, gives:
+\begin{align}
+    \nabla q_\pi(s, a) &= \nabla \sum_{s', r} p(s', r \mid s, a) \left[ r + v_\pi(s') \right] \nonumber \\
+    &= \sum_{s', r} p(s', r \mid s, a) \nabla v_\pi(s') \nonumber \\
+    &= \sum_{s'} p(s' \mid s, a) \nabla v_\pi(s'),
+    \label{eq:q_grad_step}
+\end{align}
+where $p(s' \mid s, a) = \sum_r p(s', r \mid s, a)$ is the one-step state transition probability.
+
+Substituting Equation~\eqref{eq:q_grad_step} back into Equation~\eqref{eq:v_grad_step1}, we arrive at the fundamental recursive relation:
+\begin{equation}
+    \nabla v_\pi(s) = \sum_{a} \left[ \nabla \pi(a \mid s) q_\pi(s, a) + \pi(a \mid s) \sum_{s'} p(s' \mid s, a) \nabla v_\pi(s') \right].
+    \label{eq:recursion}
+\end{equation}
+
+\subsection{Step 2: Unrolling the Recursion Forward in Time}
+Notice that Equation~\eqref{eq:recursion} expresses the gradient at state $s$ in terms of immediate effects and the gradient at the successor states $s'$:
+\begin{equation}
+    \nabla v_\pi(s) = \sum_a \nabla \pi(a \mid s) q_\pi(s, a) + \sum_{s'} P(s \to s', 1, \pi) \nabla v_\pi(s'),
+\end{equation}
+where $P(s \to s', 1, \pi) = \sum_a \pi(a \mid s) p(s' \mid s, a)$ is the transition probability from state $s$ to state $s'$ in one step under policy $\pi$.
+
+Let $\Pr(s \to x, k, \pi)$ denote the probability of transitioning from state $s$ to state $x$ in exactly $k$ steps under policy $\pi$. By definition, for $k = 0$, $\Pr(s \to x, 0, \pi) = 1$ if $x = s$ and $0$ otherwise. 
+
+Repeatedly substituting the expression for $\nabla v_\pi(s')$ into itself unrolls the recursion infinitely:
+\begin{equation}
+    \nabla v_\pi(s) = \sum_{x \in \mathcal{S}} \sum_{k=0}^{\infty} \Pr(s \to x, k, \pi) \sum_{a \in \mathcal{A}} \nabla \pi(a \mid x) q_\pi(x, a).
+    \label{eq:unrolled}
+\end{equation}
+
+\subsection{Step 3: Emergence of the State Distribution}
+We evaluate the gradient of the episodic objective $J(\boldsymbol{\theta}) = v_\pi(s_0)$ at the initial state $s_0$. From Equation~\eqref{eq:unrolled}:
+\begin{equation}
+    \nabla J(\boldsymbol{\theta}) = \nabla v_\pi(s_0) = \sum_{s \in \mathcal{S}} \left( \sum_{k=0}^\infty \Pr(s_0 \to s, k, \pi) \right) \sum_{a \in \mathcal{A}} \nabla \pi(a \mid s) q_\pi(s, a).
+\end{equation}
+Define $\eta(s)$ as the expected number of visits to state $s$ per episode:
+\begin{equation}
+    \eta(s) \doteq \sum_{k=0}^{\infty} \Pr(s_0 \to s, k, \pi).
+\end{equation}
+Then the gradient becomes:
+\begin{equation}
+    \nabla J(\boldsymbol{\theta}) = \sum_{s \in \mathcal{S}} \eta(s) \sum_{a \in \mathcal{A}} \nabla \pi(a \mid s) q_\pi(s, a).
+\end{equation}
+Normalising $\eta(s)$ by the total expected number of steps in an episode, $\sum_{s'} \eta(s')$, yields the true on-policy state distribution $\mu(s)$:
+\begin{equation}
+    \mu(s) \doteq \frac{\eta(s)}{\sum_{s'} \eta(s')}.
+\end{equation}
+Factoring out the total expected episode length $\sum_{s'} \eta(s')$:
+\begin{align}
+    \nabla J(\boldsymbol{\theta}) &= \left( \sum_{s'} \eta(s') \right) \sum_{s \in \mathcal{S}} \frac{\eta(s)}{\sum_{s'} \eta(s')} \sum_{a \in \mathcal{A}} \nabla \pi(a \mid s) q_\pi(s, a) \nonumber \\
+    &= \left( \sum_{s'} \eta(s') \right) \sum_{s \in \mathcal{S}} \mu(s) \sum_{a \in \mathcal{A}} q_\pi(s, a) \nabla \pi(a \mid s, \boldsymbol{\theta}) \nonumber \\
+    &\propto \sum_{s \in \mathcal{S}} \mu(s) \sum_{a \in \mathcal{A}} q_\pi(s, a) \nabla \pi(a \mid s, \boldsymbol{\theta}). \qed
+\end{align}
+
+---
+
+\section{Intuitive Interpretation of the Theorem}
+
+The policy-gradient theorem decomposes the gradient into three intuitive components:
+\begin{itemize}[leftmargin=1.8em]
+    \item $\boldsymbol{\mu(s)}$: Measures how frequently the agent visits state $s$ under the current policy $\pi$.
+    \item $\boldsymbol{\sum_a q_\pi(s, a) \nabla \pi(a \mid s, \boldsymbol{\theta})}$: At state $s$, this vector points in the direction of parameter updates that increase the selection probabilities of actions with high expected returns ($q_\pi(s, a) > 0$) and decrease the probabilities of actions with lower returns.
+    \item \textbf{Global Expectation:} The gradient $\nabla J(\boldsymbol{\theta})$ is the weighted average of these local action improvements across all visited states, weighted precisely by how often each state is encountered.
+    \item \textbf{Decoupled Transitions:} We never need to compute derivatives of the transition probability matrix. The agent naturally accounts for state visitations by executing the policy in the environment.
+\end{itemize}
+
+---
+
+\section{From Theorem to Algorithms: REINFORCE}
+
+\subsection{Rewriting the Theorem as an Expectation}
+Because the environment generates trajectories whose state visitations follow the on-policy distribution $\mu$, the outer summation $\sum_s \mu(s)$ can be replaced by an expectation over states sampled under $\pi$:
+\begin{equation}
+    \nabla J(\boldsymbol{\theta}) \propto \mathbb{E}_\pi \left[ \sum_{a \in \mathcal{A}} q_\pi(S_t, a) \nabla \pi(a \mid S_t, \boldsymbol{\theta}) \right].
+    \label{eq:expected_gradient}
+\end{equation}
+
+\subsubsection{The All-Actions Method}
+One immediate update scheme based on Equation~\eqref{eq:expected_gradient} samples states $S_t$ from trajectories and computes an explicit sum over all possible actions:
+\begin{equation}
+    \boldsymbol{\theta}_{t+1} = \boldsymbol{\theta}_t + \alpha \sum_{a \in \mathcal{A}} \hat{q}(S_t, a, \mathbf{w}) \nabla \pi(a \mid S_t, \boldsymbol{\theta}),
+\end{equation}
+where $\hat{q}(S_t, a, \mathbf{w})$ is a learned value function approximator parameterised by $\mathbf{w}$. This formulation forms the basis of \textbf{actor--critic} methods, but requires training an explicit critic $\hat{q}$.
+
+\subsection{Derivation of the Sampled Action Objective (REINFORCE)}
+Instead of summing over all actions, can we update parameters using \emph{only} the single action $A_t$ actually executed by the agent at step $t$?
+
+To replace the sum over actions with an expectation under $\pi$, we employ the likelihood-ratio trick (multiplying and dividing by $\pi(a \mid S_t, \boldsymbol{\theta})$):
+\begin{align}
+    \nabla J(\boldsymbol{\theta}) &\propto \mathbb{E}_\pi \left[ \sum_{a \in \mathcal{A}} \pi(a \mid S_t, \boldsymbol{\theta}) q_\pi(S_t, a) \frac{\nabla \pi(a \mid S_t, \boldsymbol{\theta})}{\pi(a \mid S_t, \boldsymbol{\theta})} \right] \nonumber \\
+    &= \mathbb{E}_\pi \left[ q_\pi(S_t, A_t) \frac{\nabla \pi(A_t \mid S_t, \boldsymbol{\theta})}{\pi(A_t \mid S_t, \boldsymbol{\theta})} \right], \quad \text{where } A_t \sim \pi(\cdot \mid S_t, \boldsymbol{\theta}).
+\end{align}
+Using the identity from calculus $\nabla \ln x = \frac{\nabla x}{x}$, the term $\frac{\nabla \pi(A_t \mid S_t, \boldsymbol{\theta})}{\pi(A_t \mid S_t, \boldsymbol{\theta})}$ simplifies to $\nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})$.
+
+Furthermore, since the return $G_t$ is an unbiased sample estimate of the action-value function:
+\begin{equation}
+    \mathbb{E}_\pi [G_t \mid S_t, A_t] = q_\pi(S_t, A_t),
+\end{equation}
+we can replace $q_\pi(S_t, A_t)$ with the empirical return $G_t$:
+\begin{equation}
+    \nabla J(\boldsymbol{\theta}) \propto \mathbb{E}_\pi \left[ G_t \frac{\nabla \pi(A_t \mid S_t, \boldsymbol{\theta})}{\pi(A_t \mid S_t, \boldsymbol{\theta})} \right] = \mathbb{E}_\pi \left[ G_t \nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta}) \right].
+    \label{eq:reinforce_expectation}
+\end{equation}
+
+\subsection{The REINFORCE Update Rule}
+Introduced by Williams (1992), the \textbf{REINFORCE} algorithm updates the policy parameter vector at each time step using the quantity inside the expectation of Equation~\eqref{eq:reinforce_expectation}:
+\begin{equation}
+    \boldsymbol{\theta}_{t+1} = \boldsymbol{\theta}_t + \alpha G_t \nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta}_t).
+\end{equation}
+
+\subsubsection{Key Mechanics and Intuition}
+\begin{itemize}[leftmargin=1.8em]
+    \item \textbf{Observed Return ($G_t$):} The actual discounted return earned following time $t$. A large positive return provides a strong gradient push to increase the likelihood of selecting $A_t$ in state $S_t$.
+    \item \textbf{Eligibility Vector ($\nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})$):} The vector $\nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta}) = \frac{\nabla \pi(A_t \mid S_t, \boldsymbol{\theta})}{\pi(A_t \mid S_t, \boldsymbol{\theta})}$ dictates the direction in parameter space that most increases the probability of repeating action $A_t$.
+    \item \textbf{Normalisation by $\pi(A_t \mid S_t, \boldsymbol{\theta})$:} The denominator $\pi(A_t \mid S_t, \boldsymbol{\theta})$ prevents commonly taken actions from dominating updates simply because they are chosen frequently. Infrequently chosen actions that yield high returns receive a proportionally larger gradient boost.
+\end{itemize}
+
+\subsection{The REINFORCE Algorithm Pseudo-code}
+When discounting is used ($\gamma \le 1$), the gradient update includes a discounting factor $\gamma^t$, which accounts for the time step at which the state was visited.
+
+\begin{center}
+\fbox{
+\begin{minipage}{0.92\textwidth}
+\textbf{REINFORCE: Monte Carlo Policy-Gradient Control (Episodic)}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Input:} A differentiable policy parameterisation $\pi(a \mid s, \boldsymbol{\theta})$
+    \item \textbf{Algorithm parameter:} Step size $\alpha > 0$
+    \item Initialise policy parameter vector $\boldsymbol{\theta} \in \mathbb{R}^{d'}$ (e.g., to $\mathbf{0}$)
+    \item \textbf{Loop forever (for each episode):}
+    \begin{enumerate}[label=(\alph*)]
+        \item Generate an episode $S_0, A_0, R_1, S_1, A_1, \dots, S_{T-1}, A_{T-1}, R_T$ following $\pi(\cdot \mid \cdot, \boldsymbol{\theta})$
+        \item \textbf{Loop for each step of the episode $t = 0, 1, \dots, T - 1$:}
+        \begin{align*}
+            G &\leftarrow \sum_{k=t+1}^{T} \gamma^{k-t-1} R_k \\
+            \boldsymbol{\theta} &\leftarrow \boldsymbol{\theta} + \alpha \gamma^t G \nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})
+        \end{align*}
+    \end{enumerate}
+\end{enumerate}
+\end{minipage}
+}
+\end{center}
+\vspace{0.5em}
+\noindent\textit{Note on discounting:} The factor $\gamma^t$ weights updates according to how early the state was visited. When undiscounted ($\gamma = 1$), $\gamma^t = 1$ for all $t$.
+
+---
+
+\section{Properties and Limitations of REINFORCE}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{p{0.46\textwidth} p{0.46\textwidth}}
+\toprule
+\textbf{Advantages and Theoretical Strengths} & \textbf{Limitations and Practical Drawbacks} \\
+\midrule
+\begin{itemize}[leftmargin=1.2em, topsep=0pt]
+    \item \textbf{Unbiased Gradient Estimator:} The sample update directly targets the true gradient in expectation: $\mathbb{E}[G_t \nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})] = \nabla J(\boldsymbol{\theta})$.
+    \item \textbf{Guaranteed Convergence:} Under standard stochastic gradient ascent conditions (with appropriately decreasing step sizes $\alpha$), it converges to a local optimum of $J(\boldsymbol{\theta})$.
+    \item \textbf{No Model Needed:} Operates purely from model-free Monte Carlo experience.
+\end{itemize} & 
+\begin{itemize}[leftmargin=1.2em, topsep=0pt]
+    \item \textbf{High Variance:} Monte Carlo returns $G_t$ depend on a cascade of stochastic transitions and actions, leading to high sample variance and slow learning.
+    \item \textbf{Requires Complete Episodes:} Updates can only be computed offline at the end of an episode after $G_t$ is observed.
+    \item \textbf{Episodic Only:} Cannot be applied to continuing, infinite-horizon tasks without termination.
+\end{itemize} \\
+\bottomrule
+\end{tabular}
+\caption{Comparison of theoretical properties and practical trade-offs in REINFORCE.}
+\end{table}
+
+---
+
+\section{Summary of Key Formulas}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{ll}
+\toprule
+\textbf{Concept} & \textbf{Mathematical Formulation} \\
+\midrule
+Policy Objective (Episodic) & $J(\boldsymbol{\theta}) \doteq v_{\pi_{\boldsymbol{\theta}}}(s_0)$ \\
+Policy-Gradient Theorem & $\nabla J(\boldsymbol{\theta}) \propto \sum_{s} \mu(s) \sum_{a} q_\pi(s, a) \nabla \pi(a \mid s, \boldsymbol{\theta})$ \\
+Expected Form & $\nabla J(\boldsymbol{\theta}) \propto \mathbb{E}_\pi \left[ \sum_a q_\pi(S_t, a) \nabla \pi(a \mid S_t, \boldsymbol{\theta}) \right]$ \\
+Eligibility Vector & $\nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta}) = \frac{\nabla \pi(A_t \mid S_t, \boldsymbol{\theta})}{\pi(A_t \mid S_t, \boldsymbol{\theta})}$ \\
+REINFORCE Parameter Update & $\boldsymbol{\theta} \leftarrow \boldsymbol{\theta} + \alpha \gamma^t G_t \nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+---
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.8em]
+    \item \textbf{The State-Distribution Miracle:} The policy-gradient theorem shows that although the performance objective $J(\boldsymbol{\theta})$ depends on the state distribution $\mu(s)$, its derivative $\nabla J(\boldsymbol{\theta})$ does not require differentiating $\mu(s)$ or knowing the transition dynamics of the environment.
+    \item \textbf{Log-Derivative Trick:} By multiplying and dividing by $\pi(A_t \mid S_t, \boldsymbol{\theta})$, we replace an explicit sum over all actions with a sample expectation over the executed action $A_t$, introducing the eligibility vector $\nabla \ln \pi(A_t \mid S_t, \boldsymbol{\theta})$.
+    \item \textbf{REINFORCE Convergence and Variance:} REINFORCE is an unbiased Monte Carlo gradient ascent algorithm that converges to locally optimal policy parameters, but its high sample variance makes learning slow and sample-inefficient.
+    \item \textbf{Looking Ahead:} To mitigate the high variance of REINFORCE, subsequent methods introduce a state-value \textbf{baseline} $b(s)$ (which leaves the gradient unbiased while reducing variance) and transition to \textbf{actor--critic} methods that replace the Monte Carlo return $G_t$ with bootstrapped estimates.
+\end{itemize}
+
+\end{document}
