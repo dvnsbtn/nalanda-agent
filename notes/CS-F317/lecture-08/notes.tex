@@ -1,0 +1,396 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Markov Process, Markov Reward Process, and MDPs}
+\author{Lecturer: Dr.~Prashant Trivedi \\ Department of Computer Science and Information Systems, BITS Pilani}
+\date{August 17, 2026}
+
+\begin{document}
+\maketitle
+
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1em}
+
+\section{Introduction to Sequential Decision Making}
+
+In many real-world domains---including operational management, product pricing, revenue management, and marketing campaigns---decisions are not made in isolation as one-off events. Instead, they are inherently \emph{sequential}: decisions are executed over a sequence of time periods where each action influences not only immediate outcomes but also future possibilities and states of the system.
+
+\subsection{Sequential Decisions and Reinforcement Learning}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Markov Decision Processes (MDPs):} MDPs provide a versatile, mathematically rigorous framework for modeling sequential decision-making problems under uncertainty, particularly in settings where the environment is \emph{fully observable} (the current state is fully known to the decision maker).
+    \item \textbf{Reinforcement Learning (RL) as Data-Driven MDPs:} While classical MDP theory assumes full mathematical knowledge of the system dynamics and reward functions, Reinforcement Learning represents a \emph{data-driven paradigm} to solve MDPs when the environment model is partially or completely unknown. The agent learns optimal decision policies through direct trial-and-error interaction.
+    \item \textbf{General Applicability of MDPs:} Almost all RL problems can be formalized using the MDP formalism:
+    \begin{itemize}
+        \item \emph{Optimal Control:} Focuses primarily on continuous-state and continuous-action MDPs.
+        \item \emph{Partially Observable Problems (POMDPs):} Can be converted into continuous MDPs over the space of belief states (probability distributions over underlying physical states).
+        \item \emph{Multi-Armed Bandits:} Represent simplified, degenerate MDPs possessing only a single state ($|\mathcal{S}| = 1$) without state transitions.
+    \end{itemize}
+    \item \textbf{Key Entities:} The decision maker or learner is formally termed the \textbf{agent}, and the external world with which it interacts is the \textbf{environment}. The primary objects of study across both MDPs and RL are \textbf{algorithms} that compute or learn optimal policies.
+\end{itemize}
+
+\section{The Markov Property}
+
+The cornerstone of the entire theory of Markov models is the Markov property, colloquially summarized as:
+\begin{quote}
+    \centering
+    \textit{``The future is independent of the past given the present.''}
+\end{quote}
+
+\begin{definition}[Markov Property]
+A discrete-time stochastic process with state sequence $S_1, S_2, \dots, S_t, S_{t+1}, \dots$ satisfies the \textbf{Markov Property} if and only if the conditional probability distribution of the next state depends solely upon the current state:
+\begin{equation}
+    \mathbb{P}[S_{t+1} \mid S_t] = \mathbb{P}[S_{t+1} \mid S_1, S_2, \dots, S_t].
+\end{equation}
+\end{definition}
+
+\noindent\textbf{Implications of the Markov Property:}
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Information Completeness:} The current state $S_t$ encapsulates all relevant information from the historical sequence of preceding states $(S_1, \dots, S_{t-1})$.
+    \item \textbf{Memorylessness:} Once $S_t$ is observed, the historical trajectory can be discarded without losing any predictive power regarding future states.
+    \item \textbf{Sufficient Statistic:} The current state $S_t$ constitutes a \emph{sufficient statistic} for characterizing the distribution of all future trajectories.
+\end{enumerate}
+
+\section{Markov Process (Markov Chain)}
+
+\subsection{Formal Definition}
+A \textbf{Markov Process} (or discrete-time \textbf{Markov Chain}) is a memoryless random process consisting of a sequence of random states $S_1, S_2, \dots$ satisfying the Markov property.
+
+\begin{definition}[Markov Process]
+A Markov Process is defined as a tuple $\langle \mathcal{S}, \mathcal{P} \rangle$, where:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathcal{S}$ is a (finite) set of states.
+    \item $\mathcal{P}$ is the state transition probability matrix, where each element defines the probability of moving from state $s$ to state $s'$:
+    \begin{equation}
+        \mathcal{P}(s' \mid s) = \mathcal{P}_{s s'} = \mathbb{P}[S_{t+1} = s' \mid S_t = s].
+    \end{equation}
+\end{itemize}
+\end{definition}
+
+\subsection{State Transition Probability Matrix}
+For a finite state space $\mathcal{S} = \{s_1, s_2, \dots, s_n\}$, the transition probabilities are organized in an $n \times n$ matrix:
+\begin{equation}
+    \mathcal{P} = 
+    \begin{bmatrix}
+        \mathcal{P}_{11} & \mathcal{P}_{12} & \cdots & \mathcal{P}_{1n} \\
+        \mathcal{P}_{21} & \mathcal{P}_{22} & \cdots & \mathcal{P}_{2n} \\
+        \vdots & \vdots & \ddots & \vdots \\
+        \mathcal{P}_{n1} & \mathcal{P}_{n2} & \cdots & \mathcal{P}_{nn}
+    \end{bmatrix},
+\end{equation}
+where rows represent the current state (``from'') and columns represent the successor state (``to''). The matrix $\mathcal{P}$ is a \textbf{row-stochastic matrix}, meaning each row forms a valid probability distribution:
+\begin{equation}
+    \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s) = 1, \quad \forall s \in \mathcal{S}, \quad \text{and} \quad \mathcal{P}(s' \mid s) \ge 0.
+\end{equation}
+
+\subsection{Example: Student Markov Chain}
+Consider an educational scenario modeling a student's daily progression through classes and extracurricular activities:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{State Space:} $\mathcal{S} = \{\text{Class 1 (C1)}, \text{Class 2 (C2)}, \text{Class 3 (C3)}, \text{Pass}, \text{Pub}, \text{Facebook (FB)}, \text{Sleep}\}$.
+    \item \textbf{Transition Dynamics:}
+    \begin{itemize}
+        \item From \textbf{C1}: 50\% probability of moving to \textbf{C2}, 50\% probability of browsing \textbf{FB}.
+        \item From \textbf{FB}: 90\% probability of staying on \textbf{FB}, 10\% probability of returning to \textbf{C1}.
+        \item From \textbf{C2}: 80\% probability of proceeding to \textbf{C3}, 20\% probability of going directly to \textbf{Sleep}.
+        \item From \textbf{C3}: 60\% probability of passing the course (\textbf{Pass}), 40\% probability of visiting the \textbf{Pub}.
+        \item From \textbf{Pub}: 20\% probability of returning to \textbf{C1}, 40\% probability of returning to \textbf{C2}, 40\% probability of advancing to \textbf{C3}.
+        \item From \textbf{Pass}: 100\% probability of transitioning to \textbf{Sleep}.
+        \item From \textbf{Sleep}: Terminal/absorbing state; transitions to itself with probability 1.0.
+    \end{itemize}
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[->, >=Stealth, auto, node distance=2.2cm, semithick,
+    state/.style={circle, draw, minimum size=1.1cm, font=\small},
+    terminal/.style={rectangle, draw, minimum size=1.1cm, font=\small}]
+
+    \node[state] (c1) {Class 1};
+    \node[state] (fb) [above=1.4cm of c1] {Facebook};
+    \node[state] (c2) [right=2.2cm of c1] {Class 2};
+    \node[terminal] (sleep) [above=1.4cm of c2] {Sleep};
+    \node[state] (c3) [right=2.2cm of c2] {Class 3};
+    \node[state] (pass) [right=2.0cm of c3] {Pass};
+    \node[state] (pub) [below=1.5cm of c2] {Pub};
+
+    \path (c1) edge [bend left=20] node[left] {0.5} (fb)
+               edge node[above] {0.5} (c2)
+          (fb) edge [loop above] node {0.9} (fb)
+               edge [bend left=20] node[right] {0.1} (c1)
+          (c2) edge node[above] {0.8} (c3)
+               edge node[left] {0.2} (sleep)
+          (c3) edge node[above] {0.6} (pass)
+               edge [bend left=15] node[below right] {0.4} (pub)
+          (pass) edge [bend right=35] node[above] {1.0} (sleep)
+          (pub) edge [bend left=20] node[left] {0.2} (c1)
+                edge node[right] {0.4} (c2)
+                edge [bend left=15] node[right] {0.4} (c3);
+\end{tikzpicture}
+\caption{State transition diagram for the Student Markov Chain.}
+\label{fig:student_mc}
+\end{figure}
+
+\subsubsection{Sample Episodes Starting from $S_1 = \text{Class 1}$}
+An \emph{episode} represents a realization or sample trajectory $S_1, S_2, \dots, S_T$ terminating at the absorbing state (\text{Sleep}):
+\begin{itemize}[leftmargin=1.5em]
+    \item $\text{C1} \to \text{C2} \to \text{C3} \to \text{Pass} \to \text{Sleep}$
+    \item $\text{C1} \to \text{C2} \to \text{C3} \to \text{Pub} \to \text{C2} \to \text{C3} \to \text{Pass} \to \text{Sleep}$
+    \item $\text{C1} \to \text{FB} \to \text{FB} \to \text{C1} \to \text{C2} \to \text{C3} \to \text{Pub} \to \text{C1} \to \text{FB} \to \text{FB} \to \text{FB} \to {}$ \\
+          $\text{C1} \to \text{C2} \to \text{C3} \to \text{Pub} \to \text{C2} \to \text{Sleep}$
+\end{itemize}
+
+\subsubsection{Transition Probability Matrix for the Student Example}
+The corresponding transition probability matrix $\mathcal{P}$ is structured as:
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l ccccccc}
+\toprule
+\textbf{State} & \textbf{C1} & \textbf{C2} & \textbf{C3} & \textbf{Pass} & \textbf{Pub} & \textbf{FB} & \textbf{Sleep} \\
+\midrule
+\textbf{C1}    & 0   & 0.5 & 0   & 0    & 0   & 0.5 & 0   \\
+\textbf{C2}    & 0   & 0   & 0.8 & 0    & 0   & 0   & 0.2 \\
+\textbf{C3}    & 0   & 0   & 0   & 0.6  & 0.4 & 0   & 0   \\
+\textbf{Pass}  & 0   & 0   & 0   & 0    & 0   & 0   & 1.0 \\
+\textbf{Pub}   & 0.2 & 0.4 & 0.4 & 0    & 0   & 0   & 0   \\
+\textbf{FB}    & 0.1 & 0   & 0   & 0    & 0   & 0.9 & 0   \\
+\textbf{Sleep} & 0   & 0   & 0   & 0    & 0   & 0   & 1.0 \\
+\bottomrule
+\end{tabular}
+\caption{State transition probability matrix $\mathcal{P}$ for the Student Markov Chain.}
+\label{tab:student_trans}
+\end{table}
+
+\section{Markov Reward Process (MRP)}
+
+\subsection{Formal Definition}
+A \textbf{Markov Reward Process} augments a standard Markov Chain with immediate numeric values or incentives associated with state occupancies.
+
+\begin{definition}[Markov Reward Process]
+A Markov Reward Process (MRP) is defined by a 4-tuple $\langle \mathcal{S}, \mathcal{P}, \mathcal{R}, \gamma \rangle$, where:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathcal{S}$ is a finite set of states.
+    \item $\mathcal{P}$ is the state transition probability matrix: $\mathcal{P}(s' \mid s) = \mathbb{P}[S_{t+1} = s' \mid S_t = s]$.
+    \item $\mathcal{R}$ is the reward function, defined as the expected immediate reward received upon departing from state $s$:
+    \begin{equation}
+        \mathcal{R}(s) = \mathbb{E}[R_{t+1} \mid S_t = s].
+    \end{equation}
+    \item $\gamma$ is the discount factor, $\gamma \in [0, 1]$, weighting future rewards relative to immediate rewards.
+\end{itemize}
+\end{definition}
+
+\subsection{Student MRP Example}
+Extending the Student Markov Chain by assigning immediate rewards to each state gives an explicit MRP:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathcal{R}(\text{Facebook}) = -1$ (wasting study time incurs a small penalty).
+    \item $\mathcal{R}(\text{Class 1}) = -2$, $\mathcal{R}(\text{Class 2}) = -2$, $\mathcal{R}(\text{Class 3}) = -2$ (attending classes requires effort and focus).
+    \item $\mathcal{R}(\text{Pub}) = +1$ (immediate social satisfaction/enjoyment).
+    \item $\mathcal{R}(\text{Pass}) = +10$ (substantial positive reward for completing the course successfully).
+    \item $\mathcal{R}(\text{Sleep}) = 0$ (terminal baseline).
+\end{itemize}
+
+\section{Markov Decision Process (MDP)}
+
+\subsection{Formal Definition}
+When decisions or control actions are introduced into a Markov Reward Process, the result is a \textbf{Markov Decision Process}. The agent does not merely observe autonomous transitions; rather, its choice of action directly influences both the state transition dynamics and the received rewards.
+
+\begin{definition}[Markov Decision Process]
+A Markov Decision Process (MDP) is formally defined by a 5-tuple $\langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle$:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathcal{S}$ is a finite set of states.
+    \item $\mathcal{A}$ is a finite set of actions available to the agent.
+    \item $\mathcal{P}$ is the transition probability function conditioned on actions:
+    \begin{equation}
+        \mathcal{P}(s' \mid s, a) = \mathbb{P}[S_{t+1} = s' \mid S_t = s, A_t = a].
+    \end{equation}
+    \item $\mathcal{R}$ is the reward function:
+    \begin{equation}
+        \mathcal{R}(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a].
+    \end{equation}
+    \item $\gamma$ is the discount factor, $\gamma \in [0, 1]$.
+\end{itemize}
+\end{definition}
+
+\noindent\textbf{Representations of the Reward Function:}
+Depending on the modeling granularity, the reward function may be formulated as:
+\begin{itemize}[leftmargin=1.5em]
+    \item $\mathcal{R}(s)$: Dependent only on the current state.
+    \item $\mathcal{R}(s, a)$: Dependent on the state and the action chosen.
+    \item $\mathcal{R}(s, a, s')$: Dependent on the current state, chosen action, and resulting successor state.
+\end{itemize}
+In a \textbf{Finite MDP}, the state space $\mathcal{S}$, action space $\mathcal{A}$, and the set of possible rewards all have finite cardinality.
+
+\subsection{The Agent-Environment Interaction Cycle}
+The canonical interaction between agent and environment proceeds in discrete time steps $t = 0, 1, 2, \dots$:
+\begin{enumerate}[leftmargin=1.5em]
+    \item At time step $t$, the agent senses the current environment state $S_t \in \mathcal{S}$.
+    \item Based on $S_t$, the agent selects an action $A_t \in \mathcal{A}$.
+    \item The environment responds by transitioning to a new state $S_{t+1} \sim \mathcal{P}(\cdot \mid S_t, A_t)$ and emitting a numerical reward $R_{t+1} \sim \mathcal{R}(S_t, A_t)$.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[>=Stealth, semithick]
+    \node[draw, rounded corners, minimum width=2.5cm, minimum height=1.0cm, font=\bfseries] (agent) at (0, 2) {Agent};
+    \node[draw, rounded corners, minimum width=2.5cm, minimum height=1.0cm, font=\bfseries] (env) at (0, -0.5) {Environment};
+
+    \draw[->] (agent.east) -- ++(1.5,0) |- node[right, pos=0.25] {action $A_t$} (env.east);
+    \draw[->] (env.west) -- ++(-1.5,0) |- node[left, pos=0.25] {state $S_{t+1}$} ([yshift=-2mm]agent.west);
+    \draw[->] ([yshift=2mm]env.west) -- ++(-0.9,0) |- node[left, pos=0.25] {reward $R_{t+1}$} ([yshift=2mm]agent.west);
+\end{tikzpicture}
+\caption{The standard agent-environment interaction loop.}
+\label{fig:agent_env}
+\end{figure}
+
+This cyclic interaction gives rise to an alternating realization called a \textbf{trajectory} (or history):
+\begin{equation}
+    S_0, A_0, R_1, S_1, A_1, R_2, S_2, A_2, R_3, \dots, S_{t}, A_t, R_{t+1}, \dots
+\end{equation}
+
+\section{Real-World MDP Formulations}
+
+MDPs offer broad flexibility to represent diverse engineering, operations, and economics systems:
+
+\subsection{Examples of States and Actions}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lp{6cm}p{6cm}}
+\toprule
+\textbf{Domain} & \textbf{State Representation ($S_t$)} & \textbf{Action Options ($A_t$)} \\
+\midrule
+Inventory Management & On-hand inventory level & Number of items to order/replenish \\
+Queueing Systems     & Number of waiting customers & Admit or reject incoming arrival \\
+Traffic / Networks   & Number of vehicles on a link & Route selection, signal timing \\
+Plant Maintenance    & Operating status (Up or Down) & Replace or retain costly equipment \\
+Service Facilities   & Current capacity utilization & Trigger or postpone service upgrade \\
+\bottomrule
+\end{tabular}
+\caption{Real-world instances of states and actions in MDPs.}
+\label{tab:real_world_examples}
+\end{table}
+
+\subsection{Cost and Reward Criteria}
+System objectives are formalized using appropriate cost/reward criteria:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Discounted Cost Models:}
+    \begin{itemize}
+        \item Used when monetary rewards earned across time periods must account for the time value of money (interest rates, economic inflation).
+        \item Mathematically emphasizes earlier rewards over far-future rewards because the geometric series $\sum_{k=0}^\infty \gamma^k R_{t+k+1}$ guarantees finite, bounded returns even over infinite horizons.
+        \item Widely employed in robot navigation and path planning.
+    \end{itemize}
+    \item \textbf{Average Cost Models:}
+    \begin{itemize}
+        \item Suited for non-monetary, ongoing performance measures evaluated per unit time over an infinite operational lifetime.
+        \item Examples: Fraction of dropped data packets in networks, long-run lost sales rate, average customer queueing delay, or plant operational uptime fraction.
+    \end{itemize}
+    \item \textbf{Risk-Sensitive Cost Models:}
+    \begin{itemize}
+        \item Optimize performance while explicitly penalizing high variance or severe downside fluctuations in the return distribution.
+    \end{itemize}
+    \item \textbf{Total Cost / Finite Horizon Settings:}
+    \begin{itemize}
+        \item Applied when planning horizons are finite, or episodic with random termination times (e.g., chess matches terminating in win, loss, or draw).
+        \item Stochastic Shortest Path (SSP) problems: Minimizing expected cumulative travel time or transit cost across a network until an absorbing target node is reached.
+    \end{itemize}
+\end{itemize}
+
+\section{Case Study: The Grid World Example}
+
+\subsection{Problem Formulation}
+Consider a prototypical navigation benchmark in reinforcement learning:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Environment:} A robot navigates a $3 \times 3$ grid of cells.
+    \item \textbf{State Space:} At each discrete time step, the robot occupies a single grid cell:
+    \begin{equation}
+        s = (r, c), \quad r \in \{1, 2, 3\}, \quad c \in \{1, 2, 3\}.
+    \end{equation}
+    \item \textbf{Cell Topography:}
+    \begin{itemize}
+        \item \emph{Accessible (White) Cells:} Regular free navigation cells.
+        \item \emph{Start Cell:} Positioned at $(1, 1)$ (top-left).
+        \item \emph{Forbidden (Orange) Cells:} Obstacles or hazardous zones located at $(2, 3)$ and $(3, 1)$. Entering them is disallowed or incurs severe penalties.
+        \item \emph{Target (Cyan) Cell:} The goal destination at $(3, 3)$ (bottom-right).
+    \end{itemize}
+    \item \textbf{Action Space:} Available directional moves from each cell, such as $\{\text{Up}, \text{Down}, \text{Left}, \text{Right}\}$.
+    \item \textbf{Transition Dynamics and Rewards:}
+    \begin{itemize}
+        \item State transitions occur probabilistically upon taking an action.
+        \item The agent receives immediate rewards (e.g., negative step penalties for unnecessary detours, large penalties for hazards, and positive rewards upon reaching the target).
+    \end{itemize}
+\end{itemize}
+
+\subsection{Grid World Diagram}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.5]
+    % Draw grid cells
+    \draw[thick] (0, 0) grid (3, 3);
+
+    % Color specific cells
+    \fill[orange!80] (2, 1) rectangle (3, 2); % Forbidden at (2,3)
+    \fill[orange!80] (0, 0) rectangle (1, 1); % Forbidden at (3,1)
+    \fill[cyan!60]   (2, 0) rectangle (3, 1); % Target at (3,3)
+
+    % Labels
+    \node at (0.5, 2.5) {\small Start};
+    \node at (2.5, 1.5) {\small Forbidden};
+    \node at (0.5, 0.5) {\small Forbidden};
+    \node at (2.5, 0.5) {\small Target};
+
+    % Robot representation in center cell (2,2)
+    \node[draw, circle, fill=yellow!40, inner sep=2pt] (robot) at (1.5, 1.5) {\footnotesize Agent};
+
+    % Illustrative path
+    \draw[dashed, red, thick, ->] (0.5, 2.5) -- (1.5, 2.5) -- (1.5, 1.5) -- (1.5, 0.5) -- (2.5, 0.5);
+\end{tikzpicture}
+\caption{$3 \times 3$ Grid World navigation problem with accessible, forbidden, and target cells.}
+\label{fig:gridworld}
+\end{figure}
+
+\subsection{Planning vs. Learning}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Known Environment (Planning):} If the transition probabilities and map layout are completely known \emph{a priori}, computing the optimal policy is a standard dynamic programming planning problem (trivial to compute computationally).
+    \item \textbf{Unknown Environment (Reinforcement Learning):} If the agent does not possess prior knowledge regarding the grid layout, forbidden regions, or transition mechanics, optimal behavior cannot be pre-computed. The agent must actively \textbf{interact} with the environment, sampling transitions and rewards to discover a policy that reaches the target without entering forbidden cells or incurring detour costs.
+\end{itemize}
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Sequential Decision Making:} Operational and engineering decisions are generally extended over time, where each decision affects both immediate rewards and the future evolution of the state.
+    \item \textbf{The Markov Property:} A state satisfies the Markov property if the future state depends solely upon the present state:
+    \[
+        \mathbb{P}[S_{t+1} \mid S_t] = \mathbb{P}[S_{t+1} \mid S_1, \dots, S_t],
+    \]
+    making the current state a sufficient statistic of the entire past.
+    \item \textbf{Hierarchy of Markov Models:}
+    \begin{enumerate}
+        \item \emph{Markov Process (Markov Chain):} $\langle \mathcal{S}, \mathcal{P} \rangle$ models autonomous, memoryless stochastic transitions.
+        \item \emph{Markov Reward Process (MRP):} $\langle \mathcal{S}, \mathcal{P}, \mathcal{R}, \gamma \rangle$ adds immediate numerical evaluation (rewards and discounting) to state transitions.
+        \item \emph{Markov Decision Process (MDP):} $\langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle$ adds an action space $\mathcal{A}$ allowing active decision-making control over transitions and rewards.
+    \end{enumerate}
+    \item \textbf{Interaction Trajectory:} Agents interact with environments producing sequences of the form:
+    \[
+        S_0, A_0, R_1, S_1, A_1, R_2, \dots
+    \]
+    \item \textbf{Optimization Criteria:} Systems can be evaluated using discounted cost, average cost, risk-sensitive, or total cost criteria based on the operational requirements of the domain.
+\end{itemize}
+
+\end{document}
