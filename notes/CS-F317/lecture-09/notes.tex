@@ -1,0 +1,503 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes, automata}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    citecolor=blue!70!black
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}{Example}[section]
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Markov Reward Processes \& Markov Decision Processes}
+\author{Dr.~Prashant Trivedi \\ Department of Computer Science and Information Systems \\ BITS Pilani}
+\date{August 19, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Markov Reward Processes (MRPs)}
+
+Reinforcement learning formalizes how an autonomous agent learns optimal behaviors through direct interaction with an environment. Before introducing active decision-making (actions), we first examine passive stochastic environments that assign scalar feedback (rewards) to states.
+
+A \textbf{Markov Reward Process (MRP)} extends a classical Markov chain by incorporating incentives. In a standard Markov chain, transitions occur purely probabilistically based on the Markov property (the conditional probability distribution of future states depends only on the present state, not on the sequence of preceding events). An MRP equips this structure with a mechanism to assign rewards to states or transitions.
+
+\subsection{Formal Definition of an MRP}
+
+\begin{definition}[Markov Reward Process]
+A Markov Reward Process is defined as a 4-tuple:
+\begin{equation}
+\langle \mathcal{S}, \mathcal{P}, \mathcal{R}, \gamma \rangle
+\end{equation}
+where:
+\begin{itemize}[leftmargin=2em]
+    \item $\mathcal{S}$ is a finite set of states ($s \in \mathcal{S}$).
+    \item $\mathcal{P}$ is the state transition probability matrix, where each element represents the probability of transitioning from state $s$ to state $s'$:
+    \begin{equation}
+    \mathcal{P}(s' \mid s) = \mathbb{P}[S_{t+1} = s' \mid S_t = s]
+    \end{equation}
+    \item $\mathcal{R}$ is the reward function, which specifies the expected immediate reward received upon transitioning out of state $s$:
+    \begin{equation}
+    \mathcal{R}(s) = \mathbb{E}[R_{t+1} \mid S_t = s]
+    \end{equation}
+    \item $\gamma$ is a discount factor, $\gamma \in [0, 1]$, determining the present value of future rewards.
+\end{itemize}
+\end{definition}
+
+\subsection{Example: The Student MRP}
+
+To illustrate the dynamics of an MRP, consider the canonical \emph{Student MRP} model representing the progression of a student through academic classes, distractions, and leisure activities.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=2.2cm and 2.5cm,
+    state/.style={circle, draw=black, thick, minimum size=1.3cm, align=center, font=\small},
+    terminal/.style={rectangle, draw=black, thick, minimum size=1.2cm, align=center, font=\small},
+    font=\small
+]
+    % Nodes
+    \node[state] (c1) {Class 1\\ \textcolor{red!80!black}{\scriptsize $R=-2$}};
+    \node[state, right=of c1] (c2) {Class 2\\ \textcolor{red!80!black}{\scriptsize $R=-2$}};
+    \node[state, right=of c2] (c3) {Class 3\\ \textcolor{red!80!black}{\scriptsize $R=-2$}};
+    \node[state, right=of c3] (pass) {Pass\\ \textcolor{red!80!black}{\scriptsize $R=+10$}};
+    
+    \node[state, above=1.5cm of c1] (fb) {Facebook\\ \textcolor{red!80!black}{\scriptsize $R=-1$}};
+    \node[terminal, above=1.5cm of c2] (sleep) {Sleep\\ \textcolor{red!80!black}{\scriptsize $R=0$}};
+    \node[state, below=1.5cm of c2] (pub) {Pub\\ \textcolor{red!80!black}{\scriptsize $R=+1$}};
+
+    % Transitions
+    \path[->, thick]
+        % Facebook
+        (fb) edge[loop above] node[above] {$0.9$} (fb)
+        (fb) edge[bend right=25] node[left] {$0.1$} (c1)
+        % Class 1
+        (c1) edge[bend right=25] node[right] {$0.5$} (fb)
+        (c1) edge node[above] {$0.5$} (c2)
+        % Class 2
+        (c2) edge node[above] {$0.8$} (c3)
+        (c2) edge node[right] {$0.2$} (sleep)
+        % Class 3
+        (c3) edge node[above] {$0.6$} (pass)
+        (c3) edge[bend left=20] node[left] {$0.4$} (pub)
+        % Pass
+        (pass) edge[bend right=35] node[above] {$1.0$} (sleep)
+        % Pub
+        (pub) edge[bend left=20] node[above left] {$0.2$} (c1)
+        (pub) edge[bend left=10] node[right] {$0.4$} (c2)
+        (pub) edge[bend right=20] node[below right] {$0.4$} (c3);
+\end{tikzpicture}
+\caption{State-transition diagram for the Student MRP with state rewards labeled in red.}
+\label{fig:student_mrp}
+\end{figure}
+
+The state space consists of $\mathcal{S} = \{\text{Class 1, Class 2, Class 3, Pass, Pub, Facebook, Sleep}\}$. The terminal state is \emph{Sleep}. In each state, the student receives an immediate reward reflecting the effort or enjoyment (e.g., studying in classes yields $R = -2$, attending the pub gives $R = +1$, browsing Facebook gives $R = -1$, and passing yields a high reward $R = +10$).
+
+\section{Returns and Value Functions}
+
+\subsection{Discounted Return}
+
+The performance of an agent over time is evaluated using the aggregate accumulated reward.
+
+\begin{definition}[Return]
+The \textbf{return} $G_t$ is the total discounted reward accumulated from time-step $t$ onward:
+\begin{equation}
+G_t = R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \dots = \sum_{k=0}^{\infty} \gamma^k R_{t+k+1}
+\end{equation}
+\end{definition}
+
+The discount factor $\gamma \in [0, 1]$ parameterizes the present value of future rewards:
+\begin{itemize}[leftmargin=2em]
+    \item The value of receiving a reward $R$ after $k+1$ time steps is discounted to $\gamma^k R$.
+    \item Weighting by $\gamma^k$ prioritizes immediate rewards over delayed rewards.
+    \item When $\gamma \to 0$, the agent behaves \textbf{myopically}, maximizing only immediate gratification ($G_t \approx R_{t+1}$).
+    \item When $\gamma \to 1$, the agent becomes \textbf{far-sighted}, weighting future rewards nearly equally with immediate ones.
+\end{itemize}
+
+\subsection{Why Discount Future Rewards?}
+
+Most Markov reward and decision processes adopt discounting ($\gamma < 1$) for several fundamental theoretical and practical reasons:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Mathematical convenience:} Discounting guarantees that the infinite sum of rewards remains bounded, provided the rewards are bounded ($|R_t| \le R_{\max} \implies |G_t| \le \frac{R_{\max}}{1 - \gamma}$).
+    \item \textbf{Avoidance of infinite returns:} In cyclic Markov processes (e.g., looping indefinitely between Class 1 and Facebook), undiscounted returns could easily diverge to $+\infty$ or $-\infty$.
+    \item \textbf{Representation of environmental uncertainty:} The agent cannot be completely certain that the model remains unchanged far into the future; discounting acts as a soft planning horizon.
+    \item \textbf{Financial analogy:} In economic models, immediate money can earn risk-free interest; hence, a reward earned today is inherently more valuable than the same reward earned next year.
+    \item \textbf{Biological realism:} Empirical observations of human and animal behavioral psychology consistently reveal a natural preference for immediate rewards over delayed ones (delay discounting).
+    \item \textbf{Undiscounted settings ($\gamma = 1$):} Setting $\gamma = 1$ is valid and well-defined when every trajectory is guaranteed to terminate in an absorbing terminal state with probability 1.
+\end{enumerate}
+
+\subsection{The State-Value Function}
+
+Because state transitions in an MRP are stochastic, the return $G_t$ starting from a state is a random variable. The value of a state is quantified by its expectation.
+
+\begin{definition}[State-Value Function]
+The \textbf{state-value function} $v(s)$ of an MRP is the expected return starting from state $s$:
+\begin{equation}
+v(s) = \mathbb{E}[G_t \mid S_t = s]
+\end{equation}
+\end{definition}
+
+\subsection{Sample Returns in the Student MRP}
+
+To build intuition, consider sample episodes simulated from the Student MRP starting from state $S_1 = \text{Class 1}$ ($C1$) evaluated with a discount factor $\gamma = 0.5$:
+\begin{equation*}
+G_1 = R_2 + \gamma R_3 + \gamma^2 R_4 + \dots + \gamma^{T-2} R_T
+\end{equation*}
+Table~\ref{tab:sample_returns} presents four sample trajectories starting from $C1$ and their realized returns.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{p{6cm} p{7cm} r}
+\toprule
+\textbf{Sample Trajectory} & \textbf{Discounted Return ($\gamma = 0.5$)} & \textbf{Value} \\
+\midrule
+$C1, C2, C3, \text{Pass}, \text{Sleep}$ & 
+$-2 - 2(0.5) - 2(0.25) + 10(0.125)$ & $-2.25$ \\
+\addlinespace
+$C1, \text{FB}, \text{FB}, C1, C2, \text{Sleep}$ & 
+$-2 - 1(0.5) - 1(0.25) - 2(0.125) - 2(0.0625)$ & $-3.125$ \\
+\addlinespace
+$C1, C2, C3, \text{Pub}, C2, C3, \text{Pass}, \text{Sleep}$ & 
+$-2 - 2(0.5) - 2(0.25) + 1(0.125) - 2(0.0625) + \dots$ & $-3.41$ \\
+\addlinespace
+$C1, \text{FB}, \text{FB}, C1, \dots, \text{Pub}, C2, \text{Sleep}$ & 
+$-2 - 1(0.5) - 1(0.25) - 2(0.125) - 2(0.0625) + \dots$ & $-3.20$ \\
+\bottomrule
+\end{tabular}
+\caption{Sample returns for different simulated trajectories starting from $C1$ with $\gamma = 0.5$.}
+\label{tab:sample_returns}
+\end{table}
+
+\begin{remark}
+While slide 6 contains a typographical header indicating $\gamma = 1$, the mathematical evaluations explicitly compute powers of $1/2$ ($\frac{1}{2}, \frac{1}{4}, \frac{1}{8}, \dots$), showing that the intended discount factor for these numerical examples is $\gamma = 0.5$.
+\end{remark}
+
+\section{The Bellman Equation for MRPs}
+
+\subsection{Recursive Decomposition}
+
+The value function obeys a fundamental recursive relationship known as the \textbf{Bellman Equation}. The return $G_t$ can be decomposed into an immediate reward $R_{t+1}$ and the discounted return from the next state $\gamma G_{t+1}$:
+\begin{align}
+v(s) &= \mathbb{E}[G_t \mid S_t = s] \nonumber \\
+     &= \mathbb{E}[R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \dots \mid S_t = s] \nonumber \\
+     &= \mathbb{E}[R_{t+1} + \gamma (R_{t+2} + \gamma R_{t+3} + \dots) \mid S_t = s] \nonumber \\
+     &= \mathbb{E}[R_{t+1} + \gamma G_{t+1} \mid S_t = s] \nonumber \\
+     &= \mathbb{E}[R_{t+1} + \gamma v(S_{t+1}) \mid S_t = s] \label{eq:bellman_exp}
+\end{align}
+
+Equation~\eqref{eq:bellman_exp} states that the value of state $s$ consists of two components:
+\begin{itemize}[leftmargin=2em]
+    \item The immediate expected reward $R_{t+1} = \mathcal{R}(s)$.
+    \item The expected discounted value of the successor state $\gamma \, \mathbb{E}[v(S_{t+1}) \mid S_t = s]$.
+\end{itemize}
+
+\subsection{Summation Form and Backup Diagram}
+
+Averaging over all possible transition states $s' \in \mathcal{S}$ weighted by their transition probabilities yields the explicit summation form of the Bellman equation:
+\begin{equation}
+v(s) = \mathcal{R}(s) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s) v(s')
+\label{eq:bellman_sum}
+\end{equation}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=1.8cm, font=\small]
+    \node[circle, draw=black, thick, minimum size=0.9cm] (s) {$s$};
+    \node[left=0.2cm of s] {$v(s) \longleftrightarrow$};
+    
+    \node[circle, draw=black, thick, minimum size=0.9cm, below left=1.5cm and 1.2cm of s] (s1) {$s'$};
+    \node[circle, draw=black, thick, minimum size=0.9cm, below right=1.5cm and 1.2cm of s] (s2) {};
+    
+    \node[left=0.2cm of s1] {$v(s') \longleftrightarrow$};
+    
+    \draw[thick] (s) -- node[left] {$r$} (s1);
+    \draw[thick] (s) -- (s2);
+\end{tikzpicture}
+\caption{Bellman backup diagram for an MRP, showing how the value at root state $s$ is updated from the values of its successor states $s'$.}
+\label{fig:mrp_backup}
+\end{figure}
+
+\subsection{Matrix Formulation}
+
+For a finite state space $\mathcal{S} = \{1, 2, \dots, n\}$, the system of linear equations across all states can be written compactly in matrix-vector form:
+\begin{equation}
+v = \mathcal{R} + \gamma \mathcal{P} v
+\label{eq:bellman_matrix}
+\end{equation}
+Expanding this vector notation gives:
+\begin{equation}
+\begin{bmatrix}
+v(1) \\
+\vdots \\
+v(n)
+\end{bmatrix}
+=
+\begin{bmatrix}
+\mathcal{R}_1 \\
+\vdots \\
+\mathcal{R}_n
+\end{bmatrix}
++ \gamma
+\begin{bmatrix}
+\mathcal{P}_{11} & \cdots & \mathcal{P}_{1n} \\
+\vdots & \ddots & \vdots \\
+\mathcal{P}_{n1} & \cdots & \mathcal{P}_{nn}
+\end{bmatrix}
+\begin{bmatrix}
+v(1) \\
+\vdots \\
+v(n)
+\end{bmatrix}
+\end{equation}
+where $v$ is an $n \times 1$ column vector containing the state values, $\mathcal{R}$ is the $n \times 1$ column vector of expected rewards, and $\mathcal{P}$ is the $n \times n$ transition probability matrix.
+
+\subsection{Solving the Bellman Equation}
+
+Because Equation~\eqref{eq:bellman_matrix} is linear in $v$, it can be solved directly by algebraic manipulation:
+\begin{align}
+v &= \mathcal{R} + \gamma \mathcal{P} v \nonumber \\
+(I - \gamma \mathcal{P}) v &= \mathcal{R} \nonumber \\
+v &= (I - \gamma \mathcal{P})^{-1} \mathcal{R}
+\label{eq:matrix_inversion_solution}
+\end{align}
+where $I$ is the $n \times n$ identity matrix. For $\gamma < 1$, the matrix $(I - \gamma \mathcal{P})$ is guaranteed to be strictly diagonally dominant and therefore invertible.
+
+\subsubsection{Computational Complexity and Scalability}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Computational Complexity:} Direct matrix inversion requires $\mathcal{O}(n^3)$ operations, where $n = |\mathcal{S}|$ is the number of states.
+    \item \textbf{Feasibility:} Closed-form matrix inversion is computationally tractable only for small state spaces ($n \lesssim 10^3$).
+    \item \textbf{Iterative Alternatives:} For large or continuous state spaces, direct inversion becomes intractable. Instead, iterative solution methods must be employed:
+    \begin{itemize}
+        \item \emph{Dynamic Programming} (e.g., Value Iteration, Policy Iteration).
+        \item \emph{Monte-Carlo Evaluation} (sampling complete trajectories).
+        \item \emph{Temporal-Difference (TD) Learning} (bootstrapping estimates from online transitions).
+    \end{itemize}
+\end{itemize}
+
+\section{Markov Decision Processes (MDPs)}
+
+\subsection{Conceptual Framework}
+
+A \textbf{Markov Decision Process (MDP)} introduces the concept of agency into a Markov Reward Process. In an MDP, transitions and rewards do not unfold passively; instead, an \textbf{agent} actively selects \textbf{actions} to influence state transitions and maximize accumulated rewards over time.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=2.5cm,
+    state/.style={circle, draw=blue!80, fill=blue!10, thick, minimum size=1.1cm, font=\small}
+]
+    \node[state] (s1) {$s_1$};
+    \node[state, right=3cm of s1] (s2) {$s_2$};
+    \node[state, below right=2.2cm and 1.5cm of s1] (s3) {$s_3$};
+
+    % Red action transitions (solid lines)
+    \draw[->, thick, red!80!black] (s1) edge[loop above] node[above] {$0.5, 0$} (s1);
+    \draw[->, thick, red!80!black] (s1) -- node[above] {$0.5, -1$} (s2);
+    \draw[->, thick, red!80!black] (s2) edge[bend right=30] node[above right] {$0.25, -1$} (s1);
+    \draw[->, thick, red!80!black] (s2) -- node[right] {$0.75, -2$} (s3);
+    \draw[->, thick, red!80!black] (s3) edge[loop below] node[below] {$0.5, 3$} (s3);
+    \draw[->, thick, red!80!black] (s3) -- node[right] {$0.5, 3$} (s2);
+
+    % Blue action transitions (dashed lines)
+    \draw[->, thick, dashed, blue!70!black] (s1) edge[loop left] node[left] {$1, 1$} (s1);
+    \draw[->, thick, dashed, blue!70!black] (s2) -- node[below] {$1, 2$} (s1);
+    \draw[->, thick, dashed, blue!70!black] (s3) -- node[left] {$1, 1$} (s1);
+\end{tikzpicture}
+\caption{An illustrative 3-state MDP showing two alternative action choices (solid red arrows vs.~dashed blue arrows) with their respective transition probabilities and immediate rewards $(P, R)$.}
+\label{fig:mdp_example}
+\end{figure}
+
+\subsection{Formal Definition of an MDP}
+
+\begin{definition}[Markov Decision Process]
+A Markov Decision Process is formalised as a 5-tuple:
+\begin{equation}
+\langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle
+\end{equation}
+where:
+\begin{itemize}[leftmargin=2em]
+    \item $\mathcal{S}$ is a finite set of states.
+    \item $\mathcal{A}$ is a finite set of actions available to the agent.
+    \item $\mathcal{P}$ is the state transition probability function conditioned on state and action:
+    \begin{equation}
+    \mathcal{P}(s' \mid s, a) = \mathbb{P}[S_{t+1} = s' \mid S_t = s, A_t = a]
+    \end{equation}
+    \item $\mathcal{R}$ is the reward function:
+    \begin{equation}
+    \mathcal{R}(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a]
+    \end{equation}
+    \item $\gamma$ is the discount factor, $\gamma \in [0, 1]$.
+\end{itemize}
+When $\mathcal{S}$, $\mathcal{A}$, and the reward set are finite, the process is referred to as a \textbf{Finite MDP}.
+\end{definition}
+
+\begin{remark}[Alternative Reward Formulations]
+While the reward is primarily specified as $\mathcal{R}(s, a)$, literature and implementations alternate among three representations depending on context:
+\begin{enumerate}[leftmargin=2em]
+    \item State-only reward: $\mathcal{R}(s) = \mathbb{E}[R_{t+1} \mid S_t = s]$
+    \item State-action reward: $\mathcal{R}(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a]$
+    \item State-action-next-state reward: $\mathcal{R}(s, a, s') = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a, S_{t+1} = s']$
+\end{enumerate}
+All three formulations are mathematically equivalent via marginalization over transition probabilities: $\mathcal{R}(s, a) = \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s, a) \mathcal{R}(s, a, s')$.
+\end{remark}
+
+\subsection{Concrete Examples of States, Actions, and Rewards}
+
+Table~\ref{tab:mdp_examples} illustrates how diverse real-world engineering and operational problems are cast into the MDP formalism.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Domain} & \textbf{State Representation ($s$)} & \textbf{Action Space ($a$)} \\
+\midrule
+Inventory Management & On-hand inventory level & Quantity of items to order \\
+Queueing Systems & Number of customers waiting & Admit or reject incoming arrival \\
+Traffic Networks & Vehicle counts across links & Signal phase control / routing \\
+Industrial Operations & Plant operational status (Up / Down) & Equipment replacement / maintenance \\
+Service Systems & Service capacity / server load & Upgrade service level / reassign servers \\
+\bottomrule
+\end{tabular}
+\caption{Formulation of states and actions across practical MDP domains.}
+\label{tab:mdp_examples}
+\end{table}
+
+\section{Cost and Optimization Criteria in MDPs}
+
+The objective of an MDP is determined by the cost/reward criteria selected to evaluate a sequence of outcomes. Four principal criteria are standard:
+
+\subsection{Discounted Cost Models}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Criterion:} $\mathbb{E} \left[ \sum_{t=0}^{\infty} \gamma^t R_{t+1} \right]$ with $\gamma \in (0, 1)$.
+    \item \textbf{Use Cases:}
+    \begin{itemize}
+        \item Financial applications where money earned across extended time periods is subject to inflation and interest discounting.
+        \item Problems where rewards in early periods dominate system performance. The geometric series provides an analytic upper bound ($\frac{R_{\max}}{1-\gamma}$).
+        \item Robot motion planning to encourage goal achievement via the shortest path.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Average Cost Models}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Criterion:} $\lim_{T \to \infty} \frac{1}{T} \mathbb{E} \left[ \sum_{t=1}^T R_t \right]$.
+    \item \textbf{Use Cases:} Systems where operations run perpetually and steady-state rates matter rather than start-up costs:
+    \begin{itemize}
+        \item Telecommunications: Minimizing the fraction of dropped packets.
+        \item Retail supply chains: Minimizing the steady-state frequency of lost sales.
+        \item Congestion networks: Minimizing the long-run average waiting time.
+        \item Manufacturing plants: Maximizing the long-run fraction of operational uptime.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Risk-Sensitive Cost Models}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Criterion:} Evaluates higher-order moments (such as variance) or exponential utilities: $\mathbb{E}[\exp(\theta G_t)]$.
+    \item \textbf{Use Cases:} Mission-critical applications where heavy fluctuations, variance, or extreme tail-risk in returns are intolerable (e.g., algorithmic portfolio risk management, autonomous safety systems).
+\end{itemize}
+
+\subsection{Total Cost / Stochastic Shortest Path (SSP) Models}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Criterion:} $\mathbb{E} \left[ \sum_{t=0}^T R_{t+1} \right]$ with undiscounted rewards ($\gamma = 1$).
+    \item \textbf{Use Cases:}
+    \begin{itemize}
+        \item Episodic tasks where the planning horizon $T$ is finite but random (stochastic termination).
+        \item Finite-horizon board games such as Chess or Go.
+        \item Stochastic Shortest Path (SSP) problems: Minimizing expected vehicle travel time or traversal costs across a network to reach a terminal destination.
+    \end{itemize}
+\end{itemize}
+
+\section{Case Studies}
+
+\subsection{Grid World Navigation}
+
+Consider an autonomous robot moving on a discrete $3 \times 3$ grid.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.2]
+    % Grid cells
+    \draw[thick] (0,0) grid (3,3);
+    
+    % Forbidden cells
+    \fill[orange!80] (2,1) rectangle (3,2);
+    \node at (2.5, 1.5) {\footnotesize \textbf{Forbidden}};
+    
+    \fill[orange!80] (0,0) rectangle (1,1);
+    \node at (0.5, 0.5) {\footnotesize \textbf{Forbidden}};
+    
+    % Target cell
+    \fill[cyan!60] (2,0) rectangle (3,1);
+    \node at (2.5, 0.5) {\footnotesize \textbf{Target}};
+    
+    % Start cell
+    \node at (0.5, 2.5) {\footnotesize \textbf{Start}};
+    
+    % Agent at center
+    \fill[black!10, rounded corners] (1.2, 1.2) rectangle (1.8, 1.8);
+    \node at (1.5, 1.5) {\textbf{Agent}};
+    
+    % Path
+    \draw[red!80!black, ultra thick, dashed, ->] (0.5, 2.5) -- (1.5, 2.5) -- (1.5, 1.5) -- (1.5, 0.5) -- (2.2, 0.5);
+\end{tikzpicture}
+\caption{Grid World domain with accessible cells (white), forbidden obstacle cells (orange), and a terminal goal state (cyan).}
+\label{fig:gridworld}
+\end{figure}
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{State Space $\mathcal{S}$:} The coordinate location occupied by the robot: $s = (x, y) \in \{1, 2, 3\}^2$.
+    \item \textbf{Action Space $\mathcal{A}$:} Navigational moves $\{\text{Up, Down, Left, Right}\}$.
+    \item \textbf{Transitions $\mathcal{P}$:} Deterministic or stochastic movement into adjacent cells. Attempts to cross grid boundaries reflect back into the current cell.
+    \item \textbf{Rewards $\mathcal{R}$:} A high positive reward for reaching the target cell, large negative penalties for entering forbidden cells, and small negative step penalties (e.g., $-1$) for each step taken to encourage shortest-path trajectories without detours.
+    \item \textbf{Planning vs.~Learning:}
+    \begin{itemize}
+        \item \emph{Known environment:} If the map, transitions, and reward functions are fully known a priori, finding the optimal policy reduces to standard dynamic programming or shortest-path search.
+        \item \emph{Unknown environment:} When the agent has no initial knowledge of forbidden zones, transitions, or the target location, optimal behavior cannot be computed analytically. The agent must interact directly through trial-and-error exploration.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Continuous Control: Humanoid Walking}
+
+The MDP framework scales to complex continuous robotics problems, such as bipedal humanoid walking:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{State Space $\mathcal{S}$:} High-dimensional continuous state vector comprising positions and linear/angular velocities of all articulated body limbs, joints, and torso orientation.
+    \item \textbf{Action Space $\mathcal{A}$:} Continuous torques and motor forces applied to each joint actuator.
+    \item \textbf{Reward Function $\mathcal{R}$:}
+    \begin{itemize}
+        \item \emph{Positive reward:} Forward displacement speed while maintaining balanced upright posture.
+        \item \emph{Negative reward / Termination penalty:} Large penalties incurred if the humanoid loses balance, collapses, or falls over.
+    \end{itemize}
+\end{itemize}
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Markov Reward Process (MRP):} A Markov chain augmented with expected immediate state rewards $\mathcal{R}(s)$ and a discount factor $\gamma \in [0, 1]$.
+    \item \textbf{Discounted Return ($G_t$):} The present-discounted aggregate reward $G_t = \sum_{k=0}^{\infty} \gamma^k R_{t+k+1}$. Discounting balances mathematical convergence, biological preference, and future uncertainty.
+    \item \textbf{State-Value Function ($v(s)$):} Quantifies the long-term desirability of state $s$ via $v(s) = \mathbb{E}[G_t \mid S_t = s]$.
+    \item \textbf{Bellman Expectation Equation:} Recursively equates the value of a state to the immediate reward plus the discounted expected value of successor states:
+    \begin{equation*}
+    v(s) = \mathcal{R}(s) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s) v(s')
+    \end{equation*}
+    \item \textbf{Solving MRPs:} The matrix form $v = \mathcal{R} + \gamma \mathcal{P} v$ admits a closed-form analytic solution $v = (I - \gamma \mathcal{P})^{-1} \mathcal{R}$ running in $\mathcal{O}(|\mathcal{S}|^3)$, necessitating iterative approaches (DP, MC, TD) for large systems.
+    \item \textbf{Markov Decision Process (MDP):} Augments MRPs with an action set $\mathcal{A}$, yielding state-action transitions $\mathcal{P}(s' \mid s, a)$ and reward dynamics $\mathcal{R}(s, a)$.
+    \item \textbf{Performance Criteria:} Selection among discounted, average, risk-sensitive, and total-cost formulations depends strictly on horizon length, financial context, and tolerance to variability.
+\end{itemize}
+
+\end{document}
