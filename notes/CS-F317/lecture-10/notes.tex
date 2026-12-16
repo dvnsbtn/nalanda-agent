@@ -1,0 +1,334 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    citecolor=blue!70!black
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}{Example}[section]
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: Markov Decision Processes and Policies}
+\author{\textbf{Dr. Prashant Trivedi} \\
+Department of Computer Science and Information Systems \\
+BITS Pilani}
+\date{August 21, 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Recap: Markov Reward Processes (MRPs)}
+
+A Markov Reward Process (MRP) extends a Markov chain (or Markov process) by associating rewards with state transitions. Before incorporating agent actions, we review the fundamental quantities of MRPs.
+
+\subsection{Discounted Return}
+In an MRP, the goal of an agent is formalized through the accumulation of rewards over time. The \textbf{discounted return} $G_t$ is the total discounted reward accumulated from time step $t$ onward:
+\begin{equation}
+    G_t = R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \dots = \sum_{k=0}^{\infty} \gamma^k R_{t+k+1},
+    \label{eq:return}
+\end{equation}
+where:
+\begin{itemize}
+    \item $R_{t+1}$ is the immediate reward received after transitioning from state $S_t$ to $S_{t+1}$,
+    \item $\gamma \in [0, 1]$ is the discount factor. When $\gamma < 1$, future rewards are weighted less than immediate rewards, ensuring mathematical convergence in infinite-horizon processes and modeling uncertainty about future events.
+\end{itemize}
+
+\subsection{The State-Value Function}
+The \textbf{state-value function} $v(s)$ of an MRP quantifies the long-term expected return starting from a given state $s$:
+\begin{equation}
+    v(s) = \mathbb{E}[G_t \mid S_t = s].
+    \label{eq:mrp_value}
+\end{equation}
+
+\subsection{The Bellman Equation for MRPs}
+Because the return satisfies the recursive relation $G_t = R_{t+1} + \gamma G_{t+1}$, the value function can be decomposed recursively into immediate reward and discounted future value:
+\begin{align}
+    v(s) &= \mathbb{E}[R_{t+1} + \gamma G_{t+1} \mid S_t = s] \nonumber \\
+         &= \mathbb{E}\big[R_{t+1} + \gamma v(S_{t+1}) \;\big|\; S_t = s\big].
+    \label{eq:bellman_mrp}
+\end{align}
+In analytic and computational contexts with a finite state space $\mathcal{S}$, the Bellman equation can be written in compact matrix-vector form:
+\begin{equation}
+    v = \mathcal{R} + \gamma \mathcal{P} v,
+    \label{eq:bellman_matrix}
+\end{equation}
+where:
+\begin{itemize}
+    \item $v$ is a column vector of state values of dimension $|\mathcal{S}| \times 1$,
+    \item $\mathcal{R}$ is a column vector of expected rewards for each state, $\mathcal{R}(s) = \mathbb{E}[R_{t+1} \mid S_t = s]$,
+    \item $\mathcal{P}$ is the transition probability matrix of dimension $|\mathcal{S}| \times |\mathcal{S}|$, where $\mathcal{P}_{ss'} = \mathbb{P}[S_{t+1} = s' \mid S_t = s]$.
+\end{itemize}
+Because this is a linear system, it has a direct closed-form solution:
+\begin{equation}
+    v = (I - \gamma \mathcal{P})^{-1} \mathcal{R},
+\end{equation}
+provided the matrix $(I - \gamma \mathcal{P})$ is invertible (which holds whenever $\gamma < 1$).
+
+\section{Markov Decision Processes (MDPs)}
+
+A \textbf{Markov Decision Process (MDP)} introduces an active decision-maker (the \textit{agent}) into the Markov environment. In an MDP, the transitions and rewards depend not only on the current state, but also on the action selected by the agent.
+
+\begin{definition}[Markov Decision Process]
+A Markov Decision Process is a 5-tuple:
+\begin{equation}
+    \mathcal{M} = \langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle,
+\end{equation}
+where:
+\begin{itemize}
+    \item $\mathcal{S}$ is a set of valid environment states (the state space),
+    \item $\mathcal{A}$ is a set of allowable actions (the action space),
+    \item $\mathcal{P}$ is the transition probability function, defining the distribution over next states given the current state and action:
+    \begin{equation}
+        \mathcal{P}(s' \mid s, a) = \mathbb{P}[S_{t+1} = s' \mid S_t = s, A_t = a],
+    \end{equation}
+    \item $\mathcal{R}$ is the reward function, specifying the expected immediate reward received after executing action $a$ in state $s$:
+    \begin{equation}
+        \mathcal{R}(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a],
+    \end{equation}
+    \item $\gamma \in [0, 1]$ is the discount factor for future rewards.
+\end{itemize}
+\end{definition}
+
+\noindent\textbf{Standard Examples of MDPs:}
+\begin{itemize}
+    \item \textbf{Grid World:} An agent navigates a discrete grid with obstacles and goal locations. States are coordinate positions $(x, y)$, and actions are cardinal movements $\{\text{North}, \text{South}, \text{East}, \text{West}\}$.
+    \item \textbf{Humanoid Locomotion:} A continuous-control problem where states represent joint angles, angular velocities, and torso orientation, while actions are continuous joint torques applied by simulated actuators.
+\end{itemize}
+
+\section{Agent-Environment Interaction}
+
+The interaction between the agent and the environment proceeds in discrete time steps $t = 0, 1, 2, \dots$ according to the standard reinforcement learning loop:
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, thick, rounded corners, minimum width=2.5cm, minimum height=1cm, align=center},
+    >=Stealth, thick
+]
+    \node[box] (agent) at (0, 2) {\textbf{Agent}};
+    \node[box] (env) at (0, 0) {\textbf{Environment}};
+
+    % Action path
+    \draw[->] (agent.east) -- ++(2.5,0) node[midway, above] {action $A_t$} |- (env.east);
+
+    % State and Reward paths
+    \draw[->] (env.west) -- ++(-2.5,0) node[midway, below] {state $S_t$} |- (agent.west);
+    \draw[->] ([yshift=2mm]env.west) -- ++(-1.8,0) node[midway, above] {reward $R_t$} |- ([yshift=-2mm]agent.west);
+\end{tikzpicture}
+\caption{The closed-loop interaction between agent and environment at discrete time steps.}
+\label{fig:agent_env}
+\end{figure}
+
+At each time step $t$:
+\begin{enumerate}
+    \item The agent observes the current state $S_t \in \mathcal{S}$ and receives the reward $R_t \in \mathbb{R}$ emitted from the prior transition.
+    \item Based on $S_t$, the agent executes an action $A_t \in \mathcal{A}$.
+    \item The environment responds by transitioning to a new state $S_{t+1} \sim \mathcal{P}(\cdot \mid S_t, A_t)$ and generating an immediate scalar reward $R_{t+1} \sim \mathcal{R}(S_t, A_t)$.
+\end{enumerate}
+
+This interaction generates an alternating sequence of states, actions, and rewards termed a \textbf{trajectory} (or \textit{history}):
+\begin{equation}
+    S_0, A_0, R_1, S_1, A_1, R_2, S_2, A_2, R_3, \dots
+\end{equation}
+
+\section{Policies}
+
+\subsection{Selecting Actions and the Markov Assumption}
+A natural question arises: \textit{How should an agent select its action $A_t$?}
+\begin{itemize}
+    \item \textbf{Initial Intuition:} One might consider using the entire interaction history:
+    \begin{equation*}
+        H_t = (S_0, A_0, R_1, S_1, A_1, \dots, R_t, S_t).
+    \end{equation*}
+    \item \textbf{The Markov Property:} In an MDP, the current state $S_t$ satisfies the Markov property, meaning that it captures all relevant information from past states and actions:
+    \begin{equation}
+        \mathbb{P}[S_{t+1} \mid S_t, A_t, S_{t-1}, A_{t-1}, \dots] = \mathbb{P}[S_{t+1} \mid S_t, A_t].
+    \end{equation}
+    Because the future is conditionally independent of the past given the present state, the agent's decision at time $t$ needs to depend \textbf{only on $S_t$}, rather than the entire historical trajectory.
+\end{itemize}
+
+\subsection{Formal Definition of a Policy}
+
+\begin{definition}[Policy]
+A \textbf{policy} $\pi$ defines the behavior of an agent. Formally, a policy is a probability distribution over actions conditioned on states:
+\begin{equation}
+    \pi(a \mid s) = \mathbb{P}[A_t = a \mid S_t = s].
+    \label{eq:policy_def}
+\end{equation}
+\end{definition}
+
+\noindent\textbf{Core Characteristics of Policies in MDPs:}
+\begin{enumerate}
+    \item \textbf{Full behavioral specification:} A policy completely specifies how the agent behaves in any state it might encounter.
+    \item \textbf{Stationarity (Time-Independence):} In finite MDPs, optimal and standard policies are \textit{stationary}, meaning that action selection does not explicitly depend on the time step $t$:
+    \begin{equation}
+        A_t \sim \pi(\cdot \mid S_t), \quad \forall t \ge 0.
+    \end{equation}
+    The distribution over actions depends strictly on the current state $S_t$.
+\end{enumerate}
+
+\subsection{Deterministic vs.\ Stochastic Policies}
+
+Policies can be categorized into two principal forms:
+
+\begin{enumerate}
+    \item \textbf{Deterministic Policy:} The agent maps each state directly to a single action:
+    \begin{equation}
+        a = \pi(s).
+    \end{equation}
+    There is no randomness in the agent's decision; state $s$ uniquely determines action $a$.
+    
+    \item \textbf{Stochastic Policy:} The agent outputs a probability distribution $\pi(\cdot \mid s)$ over all available actions $\mathcal{A}$, and the action is sampled randomly according to this distribution:
+    \begin{equation}
+        A_t \sim \pi(\cdot \mid S_t).
+    \end{equation}
+\end{enumerate}
+
+\noindent\textbf{Unified Representation:} A deterministic policy $\pi^{\text{det}}(s) = a^*$ can be expressed as a special case of a stochastic policy using a degenerate indicator distribution:
+\begin{equation}
+    \pi(a \mid s) = \begin{cases}
+        1, & \text{if } a = \pi^{\text{det}}(s), \\
+        0, & \text{otherwise}.
+    \end{cases}
+    \label{eq:det_as_stoch}
+\end{equation}
+
+\section{Example: Transition System with a Stationary Policy}
+
+To see how actions, transitions, and rewards operate together under a stationary policy, consider a 3-state MDP with state space $\mathcal{S} = \{s_1, s_2, s_3\}$ and action space $\mathcal{A} = \{\text{RED}, \text{BLUE}\}$.
+
+\subsection{System Dynamics}
+Transitions and rewards depend on the action chosen in each state:
+\begin{itemize}
+    \item \textbf{State $s_1$:}
+    \begin{itemize}
+        \item Under action \textbf{RED}: transitions to $s_1$ with probability $0.5$ and reward $0$; transitions to $s_2$ with probability $0.5$ and reward $-1$.
+        \item Under action \textbf{BLUE}: transitions to $s_1$ with probability $1.0$ and reward $+1$.
+    \end{itemize}
+    \item \textbf{State $s_2$:}
+    \begin{itemize}
+        \item Under action \textbf{RED}: transitions to $s_1$ with probability $0.25$ and reward $-1$; transitions to $s_3$ with probability $0.75$ and reward $-2$.
+        \item Under action \textbf{BLUE}: transitions to $s_1$ with probability $1.0$ and reward $+2$.
+    \end{itemize}
+    \item \textbf{State $s_3$:}
+    \begin{itemize}
+        \item Under action \textbf{RED}: transitions to $s_2$ with probability $0.5$ and reward $+3$; transitions to $s_3$ with probability $0.5$ and reward $+3$.
+        \item Under action \textbf{BLUE}: transitions to $s_1$ with probability $1.0$ and reward $+1$.
+    \end{itemize}
+\end{itemize}
+
+\subsection{State Transition Diagram}
+Figure~\ref{fig:mdp_example} illustrates this MDP. The labels on the edges denote the pair $(\text{probability}, \text{reward})$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    state/.style={circle, draw=black, fill=blue!15, thick, minimum size=1.1cm},
+    >=Stealth, thick
+]
+    \node[state] (s1) at (0, 0) {$s_1$};
+    \node[state] (s2) at (4, 0) {$s_2$};
+    \node[state] (s3) at (2, -2.5) {$s_3$};
+
+    % Action indicators for states under policy
+    \node[draw=red, text=red, inner sep=2pt, font=\footnotesize\bfseries] at (-0.6, -0.6) {RED};
+    \node[draw=red, text=red, inner sep=2pt, font=\footnotesize\bfseries] at (4.6, 0.6) {RED};
+    \node[draw=blue, text=blue, inner sep=2pt, font=\footnotesize\bfseries] at (3.1, -2.5) {BLUE};
+
+    % Red action transitions (solid lines)
+    % From s1
+    \draw[->, red] (s1) to[loop above] node[above, text=black, font=\small] {$0.5, 0$} (s1);
+    \draw[->, red] (s1) to[bend left=15] node[above, text=black, font=\small] {$0.5, -1$} (s2);
+
+    % From s2
+    \draw[->, red] (s2) to[bend right=40] node[above, text=black, font=\small] {$0.25, -1$} (s1);
+    \draw[->, red] (s2) to[bend left=15] node[right, text=black, font=\small] {$0.75, -2$} (s3);
+
+    % From s3 under RED
+    \draw[->, red] (s3) to[bend left=15] node[right, text=black, font=\small] {$0.5, 3$} (s2);
+    \draw[->, red] (s3) to[loop below] node[below, text=black, font=\small] {$0.5, 3$} (s3);
+
+    % Blue action transitions (dashed lines)
+    % From s1
+    \draw[->, blue, dashed] (s1) to[loop left] node[left, text=black, font=\small] {$1, 1$} (s1);
+
+    % From s2
+    \draw[->, blue, dashed] (s2) to[bend left=15] node[below, text=black, font=\small] {$1, 2$} (s1);
+
+    % From s3
+    \draw[->, blue, dashed] (s3) to[bend left=15] node[left, text=black, font=\small] {$1, 1$} (s1);
+\end{tikzpicture}
+\caption{A 3-state MDP with actions RED (solid) and BLUE (dashed). Transitions are labeled as $(\text{probability}, \text{reward})$.}
+\label{fig:mdp_example}
+\end{figure}
+
+\subsection{Fixing a Specific Policy}
+Now suppose we choose the deterministic policy:
+\begin{equation}
+    \pi(s_1) = \text{RED}, \quad \pi(s_2) = \text{RED}, \quad \pi(s_3) = \text{BLUE}.
+\end{equation}
+Under this policy:
+\begin{itemize}
+    \item In state $s_1$, the agent executes \textbf{RED}: with prob $0.5$ it self-transitions to $s_1$ (reward $0$), and with prob $0.5$ it moves to $s_2$ (reward $-1$).
+    \item In state $s_2$, the agent executes \textbf{RED}: with prob $0.25$ it transitions to $s_1$ (reward $-1$), and with prob $0.75$ it transitions to $s_3$ (reward $-2$).
+    \item In state $s_3$, the agent executes \textbf{BLUE}: with prob $1.0$ it transitions deterministically to $s_1$ (reward $+1$).
+\end{itemize}
+Notice that once the policy is fixed, the action choices are set, and the system behaves identically to an MRP.
+
+\section{Inducing a Markov Reward Process from an MDP}
+
+A central mathematical insight in reinforcement learning is that when an MDP is governed by a fixed policy $\pi$, all action choices are integrated out. Consequently:
+\begin{itemize}
+    \item The state sequence $S_1, S_2, S_3, \dots$ forms a \textbf{Markov Process} $\langle \mathcal{S}, \mathcal{P}^\pi \rangle$.
+    \item The state and reward sequence $S_1, R_2, S_2, R_3, \dots$ forms a \textbf{Markov Reward Process} $\langle \mathcal{S}, \mathcal{P}^\pi, \mathcal{R}^\pi, \gamma \rangle$.
+\end{itemize}
+
+\subsection{Induced Transition Probabilities}
+The induced state transition probability $\mathcal{P}^\pi(s' \mid s)$ is the marginal probability of reaching state $s'$ from state $s$, averaged over all actions according to policy $\pi$:
+\begin{equation}
+    \mathcal{P}^\pi(s' \mid s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) \mathcal{P}(s' \mid s, a).
+    \label{eq:induced_P}
+\end{equation}
+
+\subsection{Induced Reward Function}
+Similarly, the induced state reward function $\mathcal{R}^\pi(s)$ is the expected immediate reward from state $s$, averaged over the actions specified by policy $\pi$:
+\begin{equation}
+    \mathcal{R}^\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) \mathcal{R}(s, a).
+    \label{eq:induced_R}
+\end{equation}
+
+\subsection{Significance for Policy Evaluation}
+Because fixing $\pi$ yields an MRP $\langle \mathcal{S}, \mathcal{P}^\pi, \mathcal{R}^\pi, \gamma \rangle$, the value function under policy $\pi$, denoted $v_\pi$, satisfies the MRP Bellman equation:
+\begin{equation}
+    v_\pi(s) = \mathcal{R}^\pi(s) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}^\pi(s' \mid s) v_\pi(s'),
+\end{equation}
+or in matrix form:
+\begin{equation}
+    v_\pi = \mathcal{R}^\pi + \gamma \mathcal{P}^\pi v_\pi \implies v_\pi = (I - \gamma \mathcal{P}^\pi)^{-1} \mathcal{R}^\pi.
+\end{equation}
+This establishes the foundation for \textbf{Policy Evaluation} and sets up the overarching question of reinforcement learning: \textit{How can an agent find the optimal policy $\pi^*$ that maximizes $v_\pi(s)$ for all states?} (To be addressed in Dynamic Programming / Policy Iteration in subsequent lectures).
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{From MRPs to MDPs:} An MDP adds an action space $\mathcal{A}$ to an MRP. State transitions $\mathcal{P}(s' \mid s, a)$ and expected rewards $\mathcal{R}(s, a)$ now depend explicitly on the agent's chosen action.
+    \item \textbf{Policy Definition:} A policy $\pi(a \mid s) = \mathbb{P}[A_t = a \mid S_t = s]$ defines the agent's behavior. In finite MDPs, policies are stationary (time-independent), depending solely on the current state $S_t$.
+    \item \textbf{Deterministic vs.\ Stochastic:} A deterministic policy $a = \pi(s)$ assigns probability $1$ to a single action, while a stochastic policy maintains a distribution over actions.
+    \item \textbf{MDP to MRP Reduction:} Given any MDP $\mathcal{M}$ and a fixed policy $\pi$, averaging over the policy's actions transforms the MDP into an induced MRP $\langle \mathcal{S}, \mathcal{P}^\pi, \mathcal{R}^\pi, \gamma \rangle$. This reduction allows standard MRP solution methods to evaluate any given policy.
+\end{itemize}
+
+\end{document}
