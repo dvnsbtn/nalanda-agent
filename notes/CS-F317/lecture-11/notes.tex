@@ -1,0 +1,422 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{property}{Property}
+\newtheorem{example}{Example}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: Markov Decision Processes (MDPs) and Policy Evaluation}
+\author{\textbf{Instructor:} Dr. Prashant Trivedi \\
+\small Department of Computer Science and Information Systems, BITS Pilani}
+\date{August 24, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Recap of MDPs}
+A Markov Decision Process (MDP) extends a Markov Reward Process (MRP) by incorporating active decision-making through actions. In an MDP, the transition dynamics and immediate rewards depend not only on the current environment state but also on the action chosen by an external agent.
+
+\begin{definition}[Markov Decision Process]
+A Markov Decision Process is formally defined as a 5-tuple:
+\begin{equation}
+\langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle
+\end{equation}
+where:
+\begin{itemize}[noitemsep]
+    \item $\mathcal{S}$ is a set of valid environment states (the state space).
+    \item $\mathcal{A}$ is a set of admissible agent actions (the action space).
+    \item $\mathcal{P}$ is the state transition probability function:
+    \begin{equation}
+    \mathcal{P}(s' \mid s, a) = \mathbb{P}[S_{t+1} = s' \mid S_t = s, A_t = a], \quad \forall s, s' \in \mathcal{S},\; a \in \mathcal{A}
+    \end{equation}
+    \item $\mathcal{R}$ is the reward function, specifying the expected reward received after taking action $a$ in state $s$:
+    \begin{equation}
+    \mathcal{R}(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a]
+    \end{equation}
+    \item $\gamma \in [0, 1]$ is the discount factor, quantifying the present value of future rewards.
+\end{itemize}
+\end{definition}
+
+Canonical examples of environments modeled by MDPs include navigation tasks such as \textit{Grid World} and continuous control domains such as robotic locomotion (\textit{Humanoid}).
+
+\section{The Agent--Environment Interaction Cycle}
+Reinforcement learning formalizes the continuous closed-loop interaction between an active decision maker (the \textbf{Agent}) and the world with which it interacts (the \textbf{Environment}).
+
+\begin{center}
+\begin{tikzpicture}[
+    box/.style={rectangle, draw=black, thick, rounded corners, minimum width=2.4cm, minimum height=1cm, align=center, font=\bfseries},
+    >=Stealth, semithick
+]
+    \node[box] (agent) at (0, 2) {Agent};
+    \node[box] (env) at (0, 0) {Environment};
+
+    % Action from agent to env
+    \draw[->] (agent.east) -- ++(2.5,0) |- node[right, pos=0.25] {action $A_t$} (env.east);
+
+    % State and Reward from env to agent
+    \draw[->] (env.west) -- ++(-1.5,0) |- node[left, pos=0.25] {state $S_{t+1}$} (agent.west);
+    \draw[->] ([yshift=3pt]env.west) -- ++(-2.5,0) |- node[left, pos=0.25] {reward $R_{t+1}$} ([yshift=3pt]agent.west);
+\end{tikzpicture}
+\end{center}
+
+At discrete time step $t = 0, 1, 2, \dots$:
+\begin{enumerate}[noitemsep]
+    \item The agent observes the current environment state $S_t \in \mathcal{S}$.
+    \item Based on $S_t$, the agent selects and executes an action $A_t \in \mathcal{A}$.
+    \item In response, the environment transitions to a new state $S_{t+1} \sim \mathcal{P}(\cdot \mid S_t, A_t)$ and emits a scalar feedback reward $R_{t+1}$.
+\end{enumerate}
+This sequential interaction produces an alternating sequence known as a \textbf{trajectory} (or history):
+\begin{equation}
+S_0, A_0, R_1, S_1, A_1, R_2, S_2, A_2, R_3, \dots
+\end{equation}
+
+\section{Policies in Markov Decision Processes}
+
+\subsection{Definition and Stationarity}
+A policy governs how an agent selects actions given its perceptions.
+
+\begin{definition}[Policy]
+A policy $\pi$ is defined as a probability distribution over actions conditioned on states:
+\begin{equation}
+\pi(a \mid s) = \mathbb{P}[A_t = a \mid S_t = s]
+\end{equation}
+\end{definition}
+
+A policy fully determines the operational behavior of an agent. In standard MDPs, policies rely strictly on the current state $S_t$ due to the Markov property, rather than on the complete historical sequence of states and actions. Consequently, standard MDP policies are \textbf{stationary} (time-independent):
+\begin{equation}
+A_t \sim \pi(\cdot \mid S_t), \quad \forall t \ge 0
+\end{equation}
+
+\subsection{Deterministic vs. Stochastic Policies}
+Policies are broadly classified based on whether the action selection mechanism is deterministic or probabilistic:
+\begin{itemize}
+    \item \textbf{Deterministic Policy:} Directly maps each state to a unique action, written as $a = \pi(s)$.
+    \item \textbf{Stochastic Policy:} Outputs a probability distribution over candidate actions, written as $\pi(a \mid s)$.
+\end{itemize}
+A deterministic policy $\pi^{\text{det}}(s) = a^*$ can always be represented within the stochastic framework using a degenerate indicator distribution:
+\begin{equation}
+\pi(a \mid s) = \begin{cases} 
+1, & \text{if } a = \pi^{\text{det}}(s) \\ 
+0, & \text{otherwise} 
+\end{cases}
+\end{equation}
+
+\subsection{Classification of General Policies}
+More generally, a policy can be viewed as an infinite sequence of decision rules $\pi = \{\pi_t\}_{t \ge 0}$, categorized along two orthogonal dimensions:
+\begin{enumerate}
+    \item \textbf{History-dependent vs. Markovian:}
+    \begin{itemize}[noitemsep]
+        \item \textit{History-dependent:} $\pi_t$ depends on the entire trajectory $h_t = (S_0, A_0, R_1, \dots, S_t)$.
+        \item \textit{Markovian:} $\pi_t$ depends solely on the current state $S_t$.
+    \end{itemize}
+    \item \textbf{Deterministic vs. Randomized:}
+    \begin{itemize}[noitemsep]
+        \item \textit{Deterministic:} Chooses an action with probability 1.
+        \item \textit{Randomized (Stochastic):} Defines a non-degenerate probability distribution over actions.
+    \end{itemize}
+\end{enumerate}
+
+These combinations yield four distinct policy classes:
+\begin{itemize}[noitemsep]
+    \item $\Pi^{\text{HD}}$: History-dependent, deterministic policies.
+    \item $\Pi^{\text{HR}}$: History-dependent, randomized policies.
+    \item $\Pi^{\text{MD}}$: Markovian, deterministic policies.
+    \item $\Pi^{\text{MR}}$: Markovian, randomized policies.
+\end{itemize}
+A Markov policy is \textbf{stationary} if the decision rule is identical across all time steps ($\pi_t = \pi$ for all $t \ge 0$). A fundamental theoretical result in finite MDPs establishes that one never needs to search beyond stationary Markovian policies to achieve optimal performance.
+
+\section{Value Functions}
+Value functions quantify the long-term desirability of states and state-action pairs by computing the expected cumulative discounted return:
+\begin{equation}
+G_t = \sum_{k=0}^{\infty} \gamma^k R_{t+k+1}
+\end{equation}
+
+\begin{definition}[State-Value Function]
+The state-value function $v_\pi(s)$ of an MDP is the expected return starting from state $s$ and following policy $\pi$ thereafter:
+\begin{equation}
+v_\pi(s) = \mathbb{E}_\pi [G_t \mid S_t = s] = \mathbb{E}_\pi \left[ \sum_{k=0}^\infty \gamma^k R_{t+k+1} \;\middle|\; S_t = s \right]
+\end{equation}
+\end{definition}
+
+\begin{definition}[Action-Value Function]
+The action-value function $q_\pi(s, a)$ is the expected return starting from state $s$, executing an arbitrary action $a$, and subsequently following policy $\pi$:
+\begin{equation}
+q_\pi(s, a) = \mathbb{E}_\pi [G_t \mid S_t = s, A_t = a] = \mathbb{E}_\pi \left[ \sum_{k=0}^\infty \gamma^k R_{t+k+1} \;\middle|\; S_t = s, A_t = a \right]
+\end{equation}
+\end{definition}
+
+When actions are drawn directly according to $\pi$, the state-value function is the expectation of the action-value function over policy $\pi$:
+\begin{equation}
+v_\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) q_\pi(s, a)
+\end{equation}
+
+\section{The Bellman Expectation Equations}
+
+\subsection{Recursive Derivation for State-Value Function}
+The cumulative return satisfies the recursive identity $G_t = R_{t+1} + \gamma G_{t+1}$. Substituting this into the definition of $v_\pi(s)$ yields the Bellman expectation equation:
+\begin{align}
+v_\pi(s) &= \mathbb{E}_\pi [G_t \mid S_t = s] \nonumber \\
+&= \mathbb{E}_\pi \left[ \sum_{k=0}^\infty \gamma^k R_{t+k+1} \;\middle|\; S_t = s \right] \nonumber \\
+&= \mathbb{E}_\pi \left[ R_{t+1} + \gamma \sum_{k=0}^\infty \gamma^k R_{t+k+2} \;\middle|\; S_t = s \right] \nonumber \\
+&= \sum_{a \in \mathcal{A}} \pi(a \mid s) \sum_{s' \in \mathcal{S}} \sum_{r} p(s', r \mid s, a) \left[ r + \gamma \mathbb{E}_\pi \left[ \sum_{k=0}^\infty \gamma^k R_{t+k+2} \;\middle|\; S_{t+1} = s' \right] \right] \nonumber \\
+&= \sum_{a \in \mathcal{A}} \pi(a \mid s) \sum_{s' \in \mathcal{S}, r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right] \label{eq:bellman_v_sum}
+\end{align}
+Expressed compactly in terms of expectations:
+\begin{equation}
+v_\pi(s) = \mathbb{E}_\pi \left[ R_{t+1} + \gamma v_\pi(S_{t+1}) \mid S_t = s \right], \quad \forall s \in \mathcal{S}
+\end{equation}
+
+Similarly, the action-value function decomposes recursively as:
+\begin{equation}
+q_\pi(s, a) = \mathbb{E}_\pi \left[ R_{t+1} + \gamma q_\pi(S_{t+1}, A_{t+1}) \mid S_t = s, A_t = a \right]
+\end{equation}
+
+\subsection{Mutual Decompositions and Backup Diagrams}
+The relationship between $v_\pi$ and $q_\pi$ can be unrolled in two alternating stages:
+
+\paragraph{1. From State to Actions ($v_\pi$ in terms of $q_\pi$):}
+Starting at state $s$, the agent chooses an action $a$ according to distribution $\pi(a \mid s)$. The value of $s$ is the weighted average of $q_\pi(s, a)$:
+\begin{equation}
+v_\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) q_\pi(s, a)
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[
+    state/.style={circle, draw=black, thick, minimum size=6mm},
+    action/.style={circle, fill=black, inner sep=0pt, minimum size=3mm},
+    >=Stealth, semithick
+]
+    \node[state, label=left:{$v_\pi(s) \leftrightarrow s$}] (s) at (0, 1.2) {};
+    \node[action, label=left:{$q_\pi(s,a) \leftrightarrow a$}] (a1) at (-1.2, 0) {};
+    \node[action] (a2) at (1.2, 0) {};
+    \draw (s) -- (a1);
+    \draw (s) -- (a2);
+\end{tikzpicture}
+\end{center}
+
+\paragraph{2. From Action to Next States ($q_\pi$ in terms of $v_\pi$):}
+Having chosen action $a$ in state $s$, the agent receives expected immediate reward $\mathcal{R}(s, a)$ and transitions to state $s'$ with probability $\mathcal{P}(s' \mid s, a)$:
+\begin{equation}
+q_\pi(s, a) = \mathcal{R}(s, a) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s, a) v_\pi(s')
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[
+    state/.style={circle, draw=black, thick, minimum size=6mm},
+    action/.style={circle, fill=black, inner sep=0pt, minimum size=3mm},
+    >=Stealth, semithick
+]
+    \node[action, label=left:{$q_\pi(s,a) \leftrightarrow s,a$}] (a) at (0, 1.2) {};
+    \node[state, label=left:{$v_\pi(s') \leftrightarrow s'$}] (s1) at (-1.2, 0) {};
+    \node[state] (s2) at (1.2, 0) {};
+    \draw (a) -- node[left, font=\small] {$r$} (s1);
+    \draw (a) -- (s2);
+\end{tikzpicture}
+\end{center}
+
+\paragraph{3. Combined Bellman Expectation Equation for $v_\pi$:}
+Substituting the expression for $q_\pi(s, a)$ into $v_\pi(s)$ gives the complete two-step backup:
+\begin{equation}
+v_\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) \left( \mathcal{R}(s, a) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s, a) v_\pi(s') \right)
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[
+    state/.style={circle, draw=black, thick, minimum size=5mm},
+    action/.style={circle, fill=black, inner sep=0pt, minimum size=2.5mm},
+    >=Stealth, semithick
+]
+    \node[state, label=left:{$v_\pi(s) \leftrightarrow s$}] (s) at (0, 2) {};
+    \node[action, label=left:{$a$}] (a1) at (-1.2, 1) {};
+    \node[action] (a2) at (1.2, 1) {};
+    \node[state, label=left:{$v_\pi(s') \leftrightarrow s'$}] (s11) at (-1.8, 0) {};
+    \node[state] (s12) at (-0.6, 0) {};
+    \node[state] (s21) at (0.6, 0) {};
+    \node[state] (s22) at (1.8, 0) {};
+
+    \draw (s) -- (a1);
+    \draw (s) -- (a2);
+    \draw (a1) -- node[left, font=\small] {$r$} (s11);
+    \draw (a1) -- (s12);
+    \draw (a2) -- (s21);
+    \draw (a2) -- (s22);
+\end{tikzpicture}
+\end{center}
+
+\paragraph{4. Combined Bellman Expectation Equation for $q_\pi$:}
+Substituting the expression for $v_\pi(s')$ into $q_\pi(s, a)$ yields:
+\begin{equation}
+q_\pi(s, a) = \mathcal{R}(s, a) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s, a) \sum_{a' \in \mathcal{A}} \pi(a' \mid s') q_\pi(s', a')
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[
+    state/.style={circle, draw=black, thick, minimum size=5mm},
+    action/.style={circle, fill=black, inner sep=0pt, minimum size=2.5mm},
+    >=Stealth, semithick
+]
+    \node[action, label=left:{$q_\pi(s,a) \leftrightarrow s,a$}] (a) at (0, 2) {};
+    \node[state, label=left:{$s'$}] (s1) at (-1.2, 1) {};
+    \node[state] (s2) at (1.2, 1) {};
+    \node[action, label=left:{$q_\pi(s',a') \leftrightarrow a'$}] (a11) at (-1.8, 0) {};
+    \node[action] (a12) at (-0.6, 0) {};
+    \node[action] (a21) at (0.6, 0) {};
+    \node[action] (a22) at (1.8, 0) {};
+
+    \draw (a) -- node[left, font=\small] {$r$} (s1);
+    \draw (a) -- (s2);
+    \draw (s1) -- (a11);
+    \draw (s1) -- (a12);
+    \draw (s2) -- (a21);
+    \draw (s2) -- (a22);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Matrix Formulation and Policy Evaluation}
+Fixing a policy $\pi$ reduces the MDP to an \textbf{induced Markov Reward Process} with state transition matrix $\mathcal{P}^\pi$ and reward vector $\mathcal{R}^\pi$, where:
+\begin{equation}
+\mathcal{P}^\pi_{s, s'} = \sum_{a \in \mathcal{A}} \pi(a \mid s) \mathcal{P}(s' \mid s, a), \qquad \mathcal{R}^\pi_s = \sum_{a \in \mathcal{A}} \pi(a \mid s) \mathcal{R}(s, a)
+\end{equation}
+The Bellman expectation equation in matrix notation is:
+\begin{equation}
+v_\pi = \mathcal{R}^\pi + \gamma \mathcal{P}^\pi v_\pi
+\end{equation}
+Rearranging terms:
+\begin{equation}
+(I - \gamma \mathcal{P}^\pi) v_\pi = \mathcal{R}^\pi \implies v_\pi = (I - \gamma \mathcal{P}^\pi)^{-1} \mathcal{R}^\pi
+\end{equation}
+
+\paragraph{Properties of Policy Evaluation:}
+\begin{itemize}[noitemsep]
+    \item Computing $v_\pi$ for a given policy $\pi$ is termed \textbf{Policy Evaluation}.
+    \item For an MDP with $n = |\mathcal{S}|$ states, this yields a system of $n$ linear equations in $n$ unknowns: $v_\pi(s_1), v_\pi(s_2), \dots, v_\pi(s_n)$.
+    \item Because $\gamma < 1$ and $\mathcal{P}^\pi$ is a stochastic matrix (spectral radius $\le 1$), the matrix $(I - \gamma \mathcal{P}^\pi)$ is strictly diagonally dominant and always invertible, guaranteeing a \textbf{unique solution}.
+    \item Direct matrix inversion requires $\mathcal{O}(n^3)$ arithmetic operations, making closed-form analytic solutions computationally expensive for large state spaces.
+\end{itemize}
+
+\section{Illustrative Example: 3-State MDP}
+Consider a concrete 3-state MDP with state space $\mathcal{S} = \{s_1, s_2, s_3\}$ and action space $\mathcal{A} = \{\text{RED (R)}, \text{BLUE (B)}\}$, evaluated with discount factor $\gamma = 0.9$.
+
+\subsection{Transition and Reward Structure}
+The transition probabilities and immediate rewards associated with each state and action are defined as follows:
+\begin{itemize}
+    \item \textbf{State $s_1$:}
+    \begin{itemize}[noitemsep]
+        \item Under action RED: transitions to $s_1$ with prob.\ $0.5$ (reward $0$), and to $s_2$ with prob.\ $0.5$ (reward $-1$).
+        \item Under action BLUE: transitions to $s_1$ deterministically with prob.\ $1.0$ (reward $+1$).
+    \end{itemize}
+    \item \textbf{State $s_2$:}
+    \begin{itemize}[noitemsep]
+        \item Under action RED: transitions to $s_1$ with prob.\ $0.25$ (reward $-1$), and to $s_3$ with prob.\ $0.75$ (reward $-2$).
+        \item Under action BLUE: transitions to $s_1$ deterministically with prob.\ $1.0$ (reward $+2$).
+    \end{itemize}
+    \item \textbf{State $s_3$:}
+    \begin{itemize}[noitemsep]
+        \item Under action RED: transitions to $s_2$ with prob.\ $0.5$ (reward $+3$), and self-loops to $s_3$ with prob.\ $0.5$ (reward $+3$).
+        \item Under action BLUE: transitions to $s_1$ deterministically with prob.\ $1.0$ (reward $+1$).
+    \end{itemize}
+\end{itemize}
+
+\subsection{Policy Comparison and Exhaustive Evaluation}
+Since each of the 3 states permits 2 discrete actions, the total number of deterministic stationary policies is $|\mathcal{A}|^{|\mathcal{S}|} = 2^3 = 8$. Evaluating the state-value function $v_\pi = (I - 0.9 \mathcal{P}^\pi)^{-1} \mathcal{R}^\pi$ across all 8 policies yields the values shown in Table~\ref{tab:policies}.
+
+\begin{table}[ht]
+\centering
+\caption{State values under all deterministic stationary policies ($\gamma = 0.9$).}
+\label{tab:policies}
+\vspace{0.2cm}
+\begin{tabular}{lccc}
+\toprule
+Policy $\pi = (\pi(s_1), \pi(s_2), \pi(s_3))$ & $v_\pi(s_1)$ & $v_\pi(s_2)$ & $v_\pi(s_3)$ \\
+\midrule
+$\text{RRR}$ & $7.53862491$  & $8.10294423$  & $12.08416066$ \\
+$\text{RBR}$ & $0.09322504$  & $-0.99733722$ & $1.08390253$  \\
+$\text{RBB}$ & $9.65461834$  & $10.68915651$ & $9.68915651$  \\
+$\text{BRR}$ & $9.99915359$  & $9.33951554$  & $13.09591932$ \\
+$\text{BRB}$ & $9.99915359$  & $7.24923823$  & $9.99923823$  \\
+$\mathbf{BBR}$ & $\mathbf{9.99915359}$ & $\mathbf{10.99923823}$ & $\mathbf{14.45385986}$ \\
+$\text{BBB}$ & $9.99915359$  & $10.99923823$ & $9.99923823$  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Inspecting the values reveals that policy $\mathbf{BBR}$ (choosing BLUE in $s_1$, BLUE in $s_2$, and RED in $s_3$) strictly dominates or matches every other policy in every state simultaneously:
+\begin{equation}
+v_{\text{BBR}}(s) \ge v_\pi(s), \quad \forall s \in \{s_1, s_2, s_3\}, \; \forall \pi \in \Pi
+\end{equation}
+Therefore, $\pi^* = \text{BBR}$ is an \textbf{optimal policy}.
+
+\section{The MDP Planning Problem and Optimal Policies}
+
+\begin{definition}[Optimal Policy]
+A policy $\pi^*$ is defined to be optimal if its state-value function is greater than or equal to that of any other policy for all states:
+\begin{equation}
+v_{\pi^*}(s) \ge v_\pi(s), \quad \forall s \in \mathcal{S}, \; \forall \pi \in \Pi
+\end{equation}
+\end{definition}
+
+\begin{definition}[MDP Planning Problem]
+Given an explicit MDP model $M = \langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle$, the planning problem is to identify an optimal policy $\pi^* \in \Pi$ satisfying $v_{\pi^*}(s) \ge v_\pi(s)$ for all $s \in \mathcal{S}$ and all $\pi \in \Pi$.
+\end{definition}
+
+\begin{theorem}[Fundamental Properties of Optimal Policies]
+For any finite Markov Decision Process:
+\begin{enumerate}[noitemsep]
+    \item There always exists at least one optimal policy $\pi^*$.
+    \item There exists an optimal policy that is \textbf{deterministic, Markovian, and stationary}.
+    \item An MDP may possess multiple optimal policies (e.g., if multiple actions tie for the maximum expected return).
+    \item The optimal value function $v^*(s) = \max_{\pi} v_\pi(s)$ is \textbf{unique} across all optimal policies: every optimal policy achieves the exact same optimal value $v^*$.
+\end{enumerate}
+\end{theorem}
+
+\section{Computational Complexity of Naive Search}
+Knowing how to evaluate an individual policy suggests a straightforward brute-force strategy for MDP planning:
+\begin{enumerate}[noitemsep]
+    \item Enumerate every candidate deterministic stationary policy $\pi \in \Pi$.
+    \item Compute $v_\pi = (I - \gamma \mathcal{P}^\pi)^{-1} \mathcal{R}^\pi$ via matrix inversion for each policy.
+    \item Select the policy $\pi^*$ whose value vector dominates all others across all states.
+\end{enumerate}
+
+\paragraph{Complexity Analysis:}
+For an MDP with $n = |\mathcal{S}|$ states and $k = |\mathcal{A}|$ actions per state:
+\begin{itemize}[noitemsep]
+    \item The total number of deterministic stationary policies is $|\Pi| = k^n$.
+    \item Solving an $n \times n$ linear system takes $\text{poly}(n)$ operations (typically $\mathcal{O}(n^3)$ via Gaussian elimination).
+    \item The overall computational cost is:
+    \begin{equation}
+    \text{Total Operations} = \text{poly}(n, k) \cdot k^n
+    \end{equation}
+\end{itemize}
+Because the search space scales exponentially with the number of states $n$, brute-force enumeration is completely intractable for non-trivial problems. This exponential bottleneck motivates dynamic programming approaches—such as \textbf{Policy Iteration} and \textbf{Value Iteration}—which compute the optimal policy in polynomial time without evaluating all $k^n$ policies.
+
+\section*{Key Takeaways}
+\begin{itemize}[noitemsep]
+    \item \textbf{MDP Formulation:} MDPs extend MRPs with actions: $\langle \mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma \rangle$.
+    \item \textbf{Policy Stationarity:} Policies in finite MDPs depend only on the current state ($A_t \sim \pi(\cdot \mid S_t)$) and are stationary over time.
+    \item \textbf{Bellman Expectation Equations:} Break value functions into immediate rewards and discounted expected downstream values:
+    \begin{equation*}
+    v_\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s) \left[ \mathcal{R}(s, a) + \gamma \sum_{s' \in \mathcal{S}} \mathcal{P}(s' \mid s, a) v_\pi(s') \right]
+    \end{equation*}
+    \item \textbf{Policy Evaluation:} For a fixed $\pi$, values satisfy the linear matrix system $v_\pi = \mathcal{R}^\pi + \gamma \mathcal{P}^\pi v_\pi$, yielding a unique solution $v_\pi = (I - \gamma \mathcal{P}^\pi)^{-1}\mathcal{R}^\pi$ when $\gamma < 1$.
+    \item \textbf{Optimality Existence and Uniqueness:} Every MDP has at least one deterministic, Markovian, stationary optimal policy $\pi^*$. While optimal policies may not be unique, the optimal value function $v^*$ is always unique.
+    \item \textbf{Need for Efficient Algorithms:} Brute-force enumeration of deterministic policies requires $\mathcal{O}(\text{poly}(n, k) k^n)$ arithmetic operations, necessitating dynamic programming methods like Policy Iteration and Value Iteration.
+\end{itemize}
+
+\end{document}

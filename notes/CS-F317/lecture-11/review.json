@@ -1,0 +1,10 @@
+{
+  "verdict": "needs_changes",
+  "issues": [
+    {
+      "severity": "minor",
+      "problem": "Section 6.2 states that Table 1 lists the state values across all 8 deterministic stationary policies ($2^3 = 8$), but the table only contains 7 rows (policy RRB is missing, mirroring an omission on slide 20).",
+      "fix": "Note that policy RRB is omitted from the table (as in the lecture slides), or calculate and insert the row for RRB to truly present all 8 policies."
+    }
+  ]
+}
