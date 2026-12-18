@@ -1,0 +1,434 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newtheorem{lemma}{Lemma}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Optimality and Dynamic Programming}
+\author{Dr.~Prashant Trivedi \\
+Department of Computer Science and Information Systems \\
+BITS Pilani}
+\date{August 31, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction and Problem Setting}
+Reinforcement Learning (RL) addresses how an autonomous agent can learn to make sequential decisions to maximize cumulative rewards through ongoing interaction with an environment.
+
+\subsection{Agent--Environment Interaction}
+The fundamental framework of Reinforcement Learning is formalized as an interactive feedback loop between the agent and the environment over discrete time steps $t = 0, 1, 2, \dots$:
+\begin{enumerate}[label=\alph*.]
+    \item At time step $t$, the agent perceives the current state of the environment $S_t \in \mathcal{S}$.
+    \item On the basis of this state, the agent selects an action $A_t \in \mathcal{A}(S_t)$.
+    \item At the next time step $t+1$, in response to action $A_t$, the environment transitions to a new state $S_{t+1} \in \mathcal{S}$ and delivers a numerical scalar reward $R_{t+1} \in \mathbb{R}$ to the agent.
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[
+    box/.style={rectangle, draw=black, thick, minimum width=2.6cm, minimum height=1.1cm, font=\bfseries},
+    >=Stealth
+]
+    \node[box] (agent) {Agent};
+    \node[box, below=1.8cm of agent] (env) {Environment};
+
+    \draw[->, thick] (agent.east) -- ++(2.2,0) |- node[pos=0.25, right] {Action $A_t$} (env.east);
+    \draw[->, thick] (env.west) -- ++(-1.8,0) |- node[pos=0.25, left] {State $S_t$} (agent.west);
+    \draw[->, thick] ([yshift=-3mm]env.west) -- ++(-1.1,0) |- node[pos=0.25, left] {Reward $R_t$} ([yshift=-3mm]agent.west);
+\end{tikzpicture}
+\end{center}
+
+This continual interaction gives rise to an alternating sequence of states, actions, and rewards termed a \textbf{trajectory}:
+\begin{equation}
+    S_0, A_0, R_1, S_1, A_1, R_2, S_2, A_2, R_3, \dots
+\end{equation}
+
+\subsection{Foundational Definitions}
+The core objective of the agent is to maximize the expected discounted return $G_t$ from each time step $t$, defined as:
+\begin{equation}
+    G_t \doteq \sum_{k=0}^{\infty} \gamma^k R_{t+k+1}
+\end{equation}
+where $\gamma \in [0, 1)$ represents the discount factor prioritizing immediate over future rewards.
+
+\begin{definition}[State-Value Function]
+The state-value function $v_\pi(s)$ of an MDP expresses the expected return when starting in state $s$ and following policy $\pi$ thereafter:
+\begin{equation}
+    v_\pi(s) \doteq \mathbb{E}_\pi [G_t \mid S_t = s] = \mathbb{E}_\pi \left[ \sum_{k=0}^{\infty} \gamma^k R_{t+k+1} \;\middle|\; S_t = s \right]
+\end{equation}
+\end{definition}
+
+\begin{definition}[Action-Value Function]
+The action-value function $q_\pi(s, a)$ denotes the expected return starting from state $s$, taking arbitrary action $a$, and subsequently following policy $\pi$:
+\begin{equation}
+    q_\pi(s, a) \doteq \mathbb{E}_\pi [G_t \mid S_t = s, A_t = a]
+\end{equation}
+\end{definition}
+
+\begin{definition}[Bellman Expectation Equations]
+By expressing the return recursively as $G_t = R_{t+1} + \gamma G_{t+1}$, we obtain the fundamental recursive relations known as the \textbf{Bellman equations} for $v_\pi$ and $q_\pi$:
+\begin{align}
+    v_\pi(s) &= \mathbb{E}_\pi [R_{t+1} + \gamma v_\pi(S_{t+1}) \mid S_t = s], \quad \forall s \in \mathcal{S} \label{eq:bellman_v_exp} \\
+    q_\pi(s, a) &= \mathbb{E}_\pi [R_{t+1} + \gamma q_\pi(S_{t+1}, A_{t+1}) \mid S_t = s, A_t = a], \quad \forall s \in \mathcal{S}, a \in \mathcal{A} \label{eq:bellman_q_exp}
+\end{align}
+In explicit form using the MDP transition and reward dynamics $p(s', r \mid s, a) = \Pr(S_{t+1}=s', R_{t+1}=r \mid S_t=s, A_t=a)$, equation~\eqref{eq:bellman_v_exp} becomes:
+\begin{equation}
+    v_\pi(s) = \sum_{a \in \mathcal{A}(s)} \pi(a \mid s) \sum_{s' \in \mathcal{S}} \sum_{r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right], \quad \forall s \in \mathcal{S}
+\end{equation}
+\end{definition}
+
+\subsection{Motivating Example: Value Functions Across Policies}
+Consider a 3-state MDP with states $\{s_1, s_2, s_3\}$ and two available actions: $\text{RED}$ ($R$) and $\text{BLUE}$ ($B$). Because each state has 2 possible actions, there are $2^3 = 8$ distinct deterministic stationary policies. Computing the state values for each policy illustrates policy dominance:
+
+\begin{table}[h]
+\centering
+\caption{State-Value Functions for All Deterministic Policies in a 3-State MDP}
+\vspace{0.5em}
+\begin{tabular}{lccc}
+\toprule
+Policy $\pi = (\pi(s_1), \pi(s_2), \pi(s_3))$ & $V^\pi(s_1)$ & $V^\pi(s_2)$ & $V^\pi(s_3)$ \\
+\midrule
+$RRR$ & $7.53862491$ & $\phantom{-}8.10294423$ & $12.08416066$ \\
+$RBR$ & $0.09322504$ & $-0.99733722$ & $\phantom{0}1.08390253$ \\
+$RBB$ & $9.65461834$ & $10.68915651$ & $\phantom{0}9.68915651$ \\
+$BRR$ & $9.99915359$ & $\phantom{0}9.33951554$ & $13.09591932$ \\
+$BRB$ & $9.99915359$ & $\phantom{0}7.24923823$ & $\phantom{0}9.99923823$ \\
+\textbf{BBR} & $\mathbf{9.99915359}$ & $\mathbf{10.99923823}$ & $\mathbf{14.45385986}$ \\
+$BBB$ & $9.99915359$ & $10.99923823$ & $\phantom{0}9.99923823$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Observe that policy $\mathbf{BBR}$ achieves a value greater than or equal to that of every other policy in \emph{all} three states simultaneously. This reflects a fundamental theorem in dynamic programming: every finite MDP possesses at least one deterministic policy that uniformly dominates all other policies across all states.
+
+\section{The MDP Planning Problem and Optimality}
+
+\subsection{Problem Formulation}
+The \textbf{MDP Planning Problem} is formally defined as:
+\begin{quote}
+Given a fully specified Markov Decision Process $M = (\mathcal{S}, \mathcal{A}, T, R, \gamma)$ (or $(\mathcal{S}, \mathcal{A}, p, \gamma)$), find a policy $\pi^*$ from the set of all possible policies $\Pi$ such that:
+\begin{equation}
+    \forall s \in \mathcal{S}, \quad \forall \pi \in \Pi : \quad v_{\pi^*}(s) \ge v_\pi(s)
+\end{equation}
+\end{quote}
+
+A foundational result guarantees that \textbf{every MDP has a Markovian deterministic (MD) stationary optimal policy}.
+
+\paragraph{Naive Exhaustive Search Complexity.}
+Since we know how to evaluate any given policy by solving a system of linear equations, one could conceptually find $\pi^*$ by enumerating all deterministic policies, computing their value functions, and identifying the dominating policy.
+However, if an MDP has $n = |\mathcal{S}|$ states and $k = |\mathcal{A}|$ actions per state, there are $k^n$ deterministic stationary policies. Evaluating each policy requires polynomial operations in $n$ and $k$, leading to an overall computational complexity of:
+\begin{equation}
+    \mathcal{O}\left( \text{poly}(n, k) \cdot k^n \right)
+\end{equation}
+This exponential complexity in the state space size makes exhaustive enumeration completely intractable for non-trivial problems.
+
+\subsection{Optimal Value Functions}
+Value functions induce a natural partial ordering over policies:
+\begin{equation}
+    \pi \ge \pi' \quad \iff \quad v_\pi(s) \ge v_{\pi'}(s), \quad \forall s \in \mathcal{S}
+\end{equation}
+
+\begin{definition}[Optimal Value Functions]
+The \textbf{optimal state-value function} $v_*(s)$ is the maximum state-value function over all policies:
+\begin{equation}
+    v_*(s) \doteq \max_{\pi} v_\pi(s), \quad \forall s \in \mathcal{S}
+\end{equation}
+The \textbf{optimal action-value function} $q_*(s, a)$ is the maximum action-value function over all policies:
+\begin{equation}
+    q_*(s, a) \doteq \max_{\pi} q_\pi(s, a), \quad \forall s \in \mathcal{S}, \; a \in \mathcal{A}
+\end{equation}
+\end{definition}
+
+\subsection{The Bellman Optimality Equation}
+Because $v_*(s)$ is the expected return following an optimal policy from state $s$, the value of $s$ under an optimal policy must equal the expected return from the best action available in $s$:
+\begin{align}
+    v_*(s) &= \max_{a \in \mathcal{A}(s)} q_{\pi^*}(s, a) \label{eq:boe_q} \\
+           &= \max_{a \in \mathcal{A}(s)} \mathbb{E}_{\pi^*} [G_t \mid S_t = s, A_t = a] \\
+           &= \max_{a \in \mathcal{A}(s)} \mathbb{E}_{\pi^*} [R_{t+1} + \gamma v_*(S_{t+1}) \mid S_t = s, A_t = a] \label{eq:boe_exp} \\
+           &= \max_{a \in \mathcal{A}(s)} \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_*(s') \right], \quad \forall s \in \mathcal{S} \label{eq:boe_full}
+\end{align}
+
+\paragraph{Properties of the Bellman Optimality Equation:}
+\begin{itemize}
+    \item Equation~\eqref{eq:boe_full} defines a system of $|\mathcal{S}|$ equations with $|\mathcal{S}|$ unknowns $\{v_*(s)\}_{s \in \mathcal{S}}$.
+    \item Unlike the Bellman expectation equation, this system is \textbf{non-linear} due to the presence of the $\max_{a \in \mathcal{A}(s)}$ operator.
+    \item Consequently, in general, it admits no closed-form analytical solution via matrix inversion.
+    \item It must instead be solved through optimization or iterative solution methods:
+    \begin{itemize}
+        \item \textbf{Linear Programming (LP)}
+        \item \textbf{Value Iteration (VI)}
+        \item \textbf{Policy Iteration (PI)}
+    \end{itemize}
+\end{itemize}
+
+\section{Solving MDPs via Linear Programming}
+
+\subsection{Derivation from the Max Operator}
+The Bellman optimality equation states:
+\begin{equation}
+    v_*(s) = \max_{a \in \mathcal{A}(s)} \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_*(s') \right], \quad \forall s \in \mathcal{S}
+\end{equation}
+Because the maximum of a set of values is greater than or equal to each individual value in that set, any candidate value function $v: \mathcal{S} \to \mathbb{R}$ that dominates the one-step Bellman backup satisfies:
+\begin{equation}
+    v(s) \ge \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v(s') \right], \quad \forall s \in \mathcal{S}, \; \forall a \in \mathcal{A}(s)
+    \label{eq:lp_constraints}
+\end{equation}
+At the true optimal value function $v_*$, the condition~\eqref{eq:lp_constraints} holds with \textbf{exact equality} for the optimal action $a^* = \arg\max_a q_*(s, a)$, and as an inequality for every other action.
+
+Therefore, $v_*$ is the componentwise \textbf{smallest} function $v$ satisfying all $|\mathcal{S}| \cdot |\mathcal{A}|$ linear inequalities simultaneously. Minimizing any strictly positive linear combination of state values subject to these constraints will push each $v(s)$ down until it hits the boundary defined by the maximum, yielding precisely $v_*(s)$.
+
+\subsection{Primal LP Formulation}
+The MDP planning problem can be formulated as a standard primal Linear Program:
+\begin{align}
+    \min_{v(s), \, s \in \mathcal{S}} \quad & \sum_{s \in \mathcal{S}} \mu(s) v(s) \label{eq:lp_obj} \\
+    \text{subject to} \quad & v(s) \ge \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v(s') \right], \quad \forall s \in \mathcal{S}, \; \forall a \in \mathcal{A}(s) \label{eq:lp_cons}
+\end{align}
+where $\mu(s) > 0$ are arbitrary strictly positive weights, termed \textbf{state-relevance weights}.
+
+\paragraph{Characteristics of the LP Approach:}
+\begin{itemize}
+    \item \textbf{Weight Invariance:} Any choice of weights satisfying $\mu(s) > 0$ for all $s \in \mathcal{S}$ yields the exact same optimal solution $v_*$, because $v_*$ lower-bounds every feasible point coordinatewise.
+    \item \textbf{Problem Dimensions:} There are $|\mathcal{S}|$ decision variables and $|\mathcal{S}| \cdot |\mathcal{A}|$ linear inequality constraints.
+    \item \textbf{Theoretical Guarantee:} Standard LPs are solvable in polynomial time using interior-point methods or the simplex algorithm. The formulation is mathematically elegant, globally optimal, and exact.
+\end{itemize}
+
+\subsection{Issues with the Linear Programming Approach}
+Despite its theoretical elegance, Linear Programming is rarely used for solving practical MDPs due to several significant issues:
+\begin{enumerate}
+    \item \textbf{Scalability (Curse of Dimensionality):} Handling $|\mathcal{S}|$ variables and $|\mathcal{S}| \cdot |\mathcal{A}|$ constraints quickly overwhelms LP solvers when $|\mathcal{S}|$ becomes large.
+    \item \textbf{No Exploitation of Problem Structure:} Generic LP solvers (such as simplex or interior-point algorithms) do not exploit the contraction mapping properties, sparsity, or topological structure inherent to MDPs.
+    \item \textbf{Not Incremental / Not Online:} If the environment model changes or if updates arrive sequentially, the entire LP must generally be re-solved from scratch.
+    \item \textbf{Not Suitable for Learning Agents:} A reinforcement learning agent interacting with an unknown environment cannot apply batch LP optimization directly.
+    \item \textbf{Practically Slower:} Empirically, LP methods become computationally intractable at far smaller state-space sizes than Dynamic Programming algorithms.
+\end{enumerate}
+
+\paragraph{Takeaway:} Linear Programming provides an elegant existence and uniqueness proof for $v_*$, but for practical computation, \textbf{Dynamic Programming (DP)} methods are far more practical.
+
+\section{Dynamic Programming for MDPs}
+
+\subsection{Foundations and Core Sub-problems}
+\textbf{Dynamic Programming (DP)} refers to a collection of algorithms capable of computing optimal policies given a \emph{perfect model} of the environment as an MDP $(\mathcal{S}, \mathcal{A}, p, \gamma)$.
+
+The central idea of DP is to use value functions to organize and structure the search for good policies, using the recursive Bellman equations as update rules for improving approximations of the desired value functions.
+
+Solving an MDP via Dynamic Programming involves two intertwined processes:
+\begin{enumerate}
+    \item \textbf{Policy Evaluation (Prediction):} Compute the state-value function $v_\pi$ for an arbitrary policy $\pi$.
+    \item \textbf{Policy Improvement (Control):} Improve the policy given its value function by acting greedily with respect to it.
+\end{enumerate}
+Combining these two processes repeatedly in different ways yields the classical DP algorithms: \textbf{Policy Iteration} and \textbf{Value Iteration}.
+
+\subsection{Policy Evaluation (Prediction Problem)}
+To evaluate a policy $\pi$, recall the Bellman expectation equation:
+\begin{equation}
+    v_\pi(s) = \sum_{a \in \mathcal{A}(s)} \pi(a \mid s) \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right], \quad \forall s \in \mathcal{S}
+\end{equation}
+Iterative Policy Evaluation converts this equation into an iterative assignment (the Bellman expectation backup):
+\begin{equation}
+    v_1 \longrightarrow v_2 \longrightarrow \dots \longrightarrow v_k \longrightarrow \dots \longrightarrow v_\pi
+\end{equation}
+Using \textbf{synchronous backups}, at each iteration $k+1$, we update the estimate for all states $s \in \mathcal{S}$ from the previous iteration's values $v_k$:
+\begin{equation}
+    v_{k+1}(s) \leftarrow \sum_{a \in \mathcal{A}(s)} \pi(a \mid s) \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_k(s') \right], \quad \forall s \in \mathcal{S}
+\end{equation}
+
+\paragraph{Properties of Iterative Policy Evaluation:}
+\begin{itemize}
+    \item This operation is termed the \textbf{Bellman update} or \textbf{expected update} for $v_\pi$.
+    \item The true value function $v_\pi$ is the fixed point of this update, as equality holds when $v_k = v_\pi$.
+    \item \textbf{Convergence:} The sequence $\{v_k\}$ converges to $v_\pi$ as $k \to \infty$ whenever $\gamma < 1$ or if termination from all states is guaranteed.
+    \item This constitutes a \textbf{full backup} because it branches over all possible successor states and rewards according to their transition probabilities.
+\end{itemize}
+
+\subsection{In-Place Iterative Policy Evaluation Algorithm}
+In practice, storing two full arrays $v_k$ and $v_{k+1}$ is unnecessary. Instead, an \textbf{in-place} version updates state values directly in a single memory array $V(s)$. In-place updates converge noticeably faster because new successor values are immediately used during the current sweep.
+
+\begin{center}
+\begin{minipage}{0.96\textwidth}
+\hrule\vspace{0.6em}
+\textbf{Algorithm 1: Iterative Policy Evaluation (In-Place), for Estimating $V \approx v_\pi$}
+\vspace{0.4em}\hrule\vspace{0.6em}
+\begin{enumerate}[leftmargin=1.5em, itemsep=2pt]
+    \item \textbf{Input:} $\pi$, the policy to be evaluated
+    \item \textbf{Algorithm parameter:} a small threshold $\theta > 0$
+    \item \textbf{Initialize} $V(s) \in \mathbb{R}$ arbitrarily, for $s \in \mathcal{S}$, except $V(\text{terminal}) = 0$
+    \item \textbf{repeat}
+    \begin{enumerate}[leftmargin=1.5em, itemsep=2pt]
+        \item $\Delta \leftarrow 0$
+        \item \textbf{for each} $s \in \mathcal{S}$ \textbf{do}
+        \begin{enumerate}[leftmargin=1.5em, itemsep=1pt]
+            \item $v \leftarrow V(s)$
+            \item $V(s) \leftarrow \sum_{a} \pi(a \mid s) \sum_{s', r} p(s', r \mid s, a) [r + \gamma V(s')]$
+            \item $\Delta \leftarrow \max(\Delta, |v - V(s)|)$
+        \end{enumerate}
+        \item \textbf{end for}
+    \end{enumerate}
+    \item \textbf{until} $\Delta < \theta$
+    \item \textbf{Output:} $V \approx v_\pi$
+\end{enumerate}
+\vspace{0.4em}\hrule
+\end{minipage}
+\end{center}
+
+\section{Policy Improvement}
+
+\subsection{Why Compute Value Functions?}
+We compute $v_\pi$ specifically to help discover better policies. Suppose we have computed $v_\pi$ for a given policy $\pi$. For some state $s$, we consider whether to deviate from $\pi(s)$ and instead choose an action $a \ne \pi(s)$.
+
+The expected return from taking action $a$ once at state $s$ and following policy $\pi$ thereafter is precisely $q_\pi(s, a)$:
+\begin{equation}
+    q_\pi(s, a) \doteq \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right]
+\end{equation}
+If $q_\pi(s, a) > v_\pi(s)$, selecting $a$ at state $s$ and thereafter following $\pi$ is superior to following $\pi$ throughout.
+
+\subsection{The Policy Improvement Theorem}
+
+\begin{theorem}[Policy Improvement Theorem]
+Let $\pi$ and $\pi'$ be any pair of deterministic policies such that, for all $s \in \mathcal{S}$,
+\begin{equation}
+    q_\pi(s, \pi'(s)) \ge v_\pi(s)
+\end{equation}
+Then the policy $\pi'$ must be as good as, or better than, $\pi$:
+\begin{equation}
+    v_{\pi'}(s) \ge v_\pi(s), \quad \forall s \in \mathcal{S}
+\end{equation}
+Moreover, if the inequality is strict at any state, then $\pi'$ is strictly better than $\pi$ at that state.
+\end{theorem}
+
+\paragraph{Intuition:} Choosing the better-looking action once at state $s$, and thereafter following $\pi$, is at least as good as always following $\pi$. This extends naturally to updating actions across all states simultaneously.
+
+\begin{proof}
+Starting from the condition $v_\pi(s) \le q_\pi(s, \pi'(s))$, we unroll the expectation under policy $\pi'$:
+\begin{align*}
+    v_\pi(s) &\le q_\pi(s, \pi'(s)) \\
+    &= \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma v_\pi(S_{t+1}) \;\middle|\; S_t = s \right] \\
+    &\le \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma q_\pi(S_{t+1}, \pi'(S_{t+1})) \;\middle|\; S_t = s \right] \\
+    &= \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma \mathbb{E}_{\pi'} \left[ R_{t+2} + \gamma v_\pi(S_{t+2}) \right] \;\middle|\; S_t = s \right] \\
+    &= \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma R_{t+2} + \gamma^2 v_\pi(S_{t+2}) \;\middle|\; S_t = s \right] \\
+    &\le \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \gamma^3 v_\pi(S_{t+3}) \;\middle|\; S_t = s \right] \\
+    &\;\;\vdots \\
+    &\le \mathbb{E}_{\pi'} \left[ R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \gamma^3 R_{t+4} + \dots \;\middle|\; S_t = s \right] \\
+    &= v_{\pi'}(s)
+\end{align*}
+Hence, $v_{\pi'}(s) \ge v_\pi(s)$ for all $s \in \mathcal{S}$.
+\end{proof}
+
+\subsection{Greedy Policy Improvement}
+Given $v_\pi$, a new greedy policy $\pi'$ is constructed by taking, at every state, the action that appears best in the short term (one-step lookahead) using $v_\pi$:
+\begin{equation}
+    \pi'(s) \doteq \arg\max_{a \in \mathcal{A}(s)} q_\pi(s, a) = \arg\max_{a \in \mathcal{A}(s)} \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right]
+\end{equation}
+By construction,
+\begin{equation}
+    q_\pi(s, \pi'(s)) = \max_{a \in \mathcal{A}(s)} q_\pi(s, a) \ge q_\pi(s, \pi(s)) = v_\pi(s)
+\end{equation}
+By the Policy Improvement Theorem, $\pi' \ge \pi$.
+
+\paragraph{Special Case:} If $\pi' = \pi$ (no policy change occurs under the greedy update), then for all $s \in \mathcal{S}$:
+\begin{equation}
+    v_\pi(s) = \max_{a \in \mathcal{A}(s)} \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right]
+\end{equation}
+This satisfies the Bellman optimality equation, which guarantees that $\pi = \pi^*$ and $v_\pi = v_*$.
+
+\section{Policy Iteration}
+
+\subsection{The Intertwined Chain}
+Alternating policy evaluation and greedy policy improvement produces a monotonically improving sequence of policies and value functions:
+\begin{equation}
+    \pi_0 \xrightarrow{\text{E}} v_{\pi_0} \xrightarrow{\text{I}} \pi_1 \xrightarrow{\text{E}} v_{\pi_1} \xrightarrow{\text{I}} \pi_2 \xrightarrow{\text{E}} \dots \xrightarrow{\text{I}} \pi_* \xrightarrow{\text{E}} v_*
+\end{equation}
+where $\xrightarrow{\text{E}}$ denotes complete policy evaluation and $\xrightarrow{\text{I}}$ denotes greedy policy improvement.
+
+\begin{center}
+\begin{tikzpicture}[
+    node distance=3.5cm,
+    >=Stealth,
+    font=\small
+]
+    \node (pi) at (0,0) {\Large $\pi$};
+    \node (v) at (4.5,0) {\Large $v$};
+    
+    \draw[->, thick] (pi) to[bend left=30] node[above] {evaluation: $v \to v^\pi$} (v);
+    \draw[->, thick] (v) to[bend left=30] node[below] {improvement: $\pi \to \text{greedy}(v)$} (pi);
+    
+    \node at (2.25, -1.2) {$\vdots$};
+    
+    \node (pistar) at (0,-2.3) {\Large $\pi^*$};
+    \node (vstar) at (4.5,-2.3) {\Large $v^*$};
+    
+    \draw[->, thick] (pistar) to[bend left=15] (vstar);
+    \draw[->, thick] (vstar) to[bend left=15] (pistar);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Policy Iteration Algorithm}
+The complete algorithm alternates between iterative policy evaluation and greedy policy improvement:
+
+\begin{center}
+\begin{minipage}{0.96\textwidth}
+\hrule\vspace{0.6em}
+\textbf{Algorithm 2: Policy Iteration (Using Iterative Policy Evaluation)}
+\vspace{0.4em}\hrule\vspace{0.6em}
+\begin{enumerate}[leftmargin=1.5em, itemsep=2pt]
+    \item \textbf{Initialization:} $v(s) \in \mathbb{R}$ and $\pi(s) \in \mathcal{A}(s)$ arbitrarily, for all $s \in \mathcal{S}$
+    \item \textbf{repeat (Policy Evaluation)}
+    \begin{enumerate}[leftmargin=1.5em, itemsep=2pt]
+        \item $\Delta \leftarrow 0$
+        \item \textbf{for each} $s \in \mathcal{S}$ \textbf{do}
+        \begin{enumerate}[leftmargin=1.5em, itemsep=1pt]
+            \item $v_{\text{old}} \leftarrow v(s)$
+            \item $v(s) \leftarrow \sum_{s', r} p(s', r \mid s, \pi(s))\left[ r + \gamma v(s') \right]$
+            \item $\Delta \leftarrow \max(\Delta, |v_{\text{old}} - v(s)|)$
+        \end{enumerate}
+        \item \textbf{end for}
+    \end{enumerate}
+    \item \textbf{until} $\Delta < \theta$ (a small positive number)
+    \item $\text{policy-stable} \leftarrow \text{true}$ \quad \textbf{(Policy Improvement)}
+    \item \textbf{for each} $s \in \mathcal{S}$ \textbf{do}
+    \begin{enumerate}[leftmargin=1.5em, itemsep=1pt]
+        \item $a \leftarrow \pi(s)$
+        \item $\pi(s) \leftarrow \arg\max_{a} \sum_{s', r} p(s', r \mid s, a)\left[ r + \gamma v(s') \right]$
+        \item \textbf{if} $a \ne \pi(s)$ \textbf{then} $\text{policy-stable} \leftarrow \text{false}$
+    \end{enumerate}
+    \item \textbf{end for}
+    \item \textbf{if} $\text{policy-stable}$ \textbf{then} stop and return $v \approx v_*$ and $\pi \approx \pi^*$
+    \item \textbf{else} go to step 2
+\end{enumerate}
+\vspace{0.4em}\hrule
+\end{minipage}
+\end{center}
+
+\subsection{Notes on Policy Iteration}
+\begin{itemize}
+    \item \textbf{Iterative Evaluation and Warm Start:} The evaluation step is itself an iterative computation. Instead of resetting $v$ to zero at each outer iteration, initializing it with the value function of the previous policy (\emph{warm start}) greatly increases the speed of convergence.
+    \item \textbf{Rapid Practical Convergence:} Policy iteration often converges in a remarkably small number of policy-improvement iterations, even though each evaluation phase may require many state sweeps.
+    \item \textbf{Finite Termination Guarantee:} A finite MDP has a finite number of deterministic stationary policies ($|\mathcal{A}|^{|\mathcal{S}|}$). Because every policy improvement step strictly increases value unless the policy is already optimal, no deterministic policy can ever be repeated. Therefore, \textbf{Policy Iteration is guaranteed to converge to the optimal policy $\pi^*$ in a finite number of steps}.
+\end{itemize}
+
+\subsection{Truncating Policy Evaluation: Preview of Value Iteration}
+A potential drawback of policy iteration is that each evaluation step requires a protracted iterative computation involving multiple sweeps through all states to reach $\Delta < \theta$.
+
+\paragraph{Question:} Can policy evaluation be truncated early without sacrificing the convergence guarantees of policy iteration?
+
+\paragraph{Answer:} Yes. In fact, policy evaluation can be truncated after just \textbf{one sweep} (a single update of each state). Combining one sweep of evaluation immediately with greedy policy improvement yields \textbf{Value Iteration}, which will be explored in the next lecture.
+
+\section{Key Takeaways}
+\begin{itemize}
+    \item \textbf{Guaranteed Optimality:} Every finite MDP possesses at least one deterministic stationary optimal policy $\pi^*$ that uniformly maximizes the expected return across all states: $v_{\pi^*}(s) \ge v_\pi(s)$ for all $\pi$ and all $s \in \mathcal{S}$.
+    \item \textbf{Bellman Optimality Equation:} The optimality equation includes a non-linear $\max$ operator over actions, which precludes general closed-form analytical solutions and necessitates optimization or iterative dynamic programming.
+    \item \textbf{Linear Programming Formulation:} The Bellman optimality equation can be converted into a Primal LP with $|\mathcal{S}|$ variables and $|\mathcal{S}| \cdot |\mathcal{A}|$ constraints. Although theoretically polynomial, generic LP solvers scale poorly and fail to leverage the contraction and graph structure of MDPs.
+    \item \textbf{Core Dynamic Programming Processes:} DP solves MDP planning by interleaving \emph{Policy Evaluation} (iterative application of Bellman expectation updates) and \emph{Policy Improvement} (greedy action selection).
+    \item \textbf{Policy Improvement Theorem:} If a policy selects actions such that $q_\pi(s, \pi'(s)) \ge v_\pi(s)$ for all states, then $\pi'$ is guaranteed to be globally at least as good as $\pi$ ($v_{\pi'}(s) \ge v_\pi(s)$).
+    \item \textbf{Finite Convergence of Policy Iteration:} Because the policy space is finite and strictly improves at each non-optimal step, Policy Iteration terminates in a finite number of outer iterations.
+    \item \textbf{Truncation:} Truncating policy evaluation to a single sweep leads to Value Iteration, uniting evaluation and improvement into a single Bellman optimality backup.
+\end{itemize}
+
+\end{document}
