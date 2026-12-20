@@ -1,0 +1,249 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Monte-Carlo Methods\\
+\large Topic: From Dynamic Programming to Sample-Based Learning \& Model-Based RL}
+\author{\textbf{Dr. Prashant Trivedi} \\ Department of Computer Science and Information Systems \\ BITS Pilani}
+\date{September 07, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction: From Planning to Learning}
+
+\subsection{Context and Course Trajectory}
+In the preceding lectures of reinforcement learning, we explored foundational paradigms for decision-making under uncertainty:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Multi-Armed Bandits:} Decision-making problems characterized by immediate reward feedback and acting under uncertainty, but fundamentally devoid of \emph{state}. The environment does not transition between states, and actions do not influence future observations.
+    \item \textbf{Markov Decision Processes (MDPs):} Formally defined by the tuple $\mathcal{M} = (\mathcal{S}, \mathcal{A}, P, R, \gamma)$, where $\mathcal{S}$ is the state space, $\mathcal{A}$ is the action space, $P(s' \mid s, a)$ is the state transition probability distribution, $R(s, a, s')$ (or $R(s, a)$) is the reward function, and $\gamma \in [0, 1)$ is the discount factor. The core recursive relationships governing MDPs are given by the Bellman expectation and optimality equations.
+    \item \textbf{Dynamic Programming (DP):} Exact solution techniques including Policy Evaluation, Policy Iteration, and Value Iteration that leverage the recursive structure of Bellman equations to compute optimal value functions $v^*$ and optimal policies $\pi^*$.
+\end{itemize}
+
+\subsection{The Catch with Dynamic Programming}
+Despite its mathematical elegance and polynomial-time guarantees for tabular representations, Dynamic Programming suffers from a fatal limitation in real-world engineering systems: \textbf{DP requires complete and exact knowledge of the environment model}, namely the transition dynamics $P$ and the reward function $R$.
+
+In realistic engineering and robotic settings, an agent is rarely handed the true transition matrix $P$ or the closed-form reward model $R$. Instead, the agent only gets to \textbf{act} and \textbf{observe}; it never sees $P$ or $R$ directly. Consequently, the central question of reinforcement learning emerges:
+\begin{quote}
+    \emph{How do we evaluate and improve policies purely from empirical experience, with no prior knowledge of $P$, $R$, or both?}
+\end{quote}
+This sets the stage for learning value functions and policies purely from sampled trajectories.
+
+\section{Planning vs.\ Learning Settings}
+
+\subsection{Formal Comparison}
+The distinction between planning and learning delineates two fundamentally different operational paradigms:
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{The Planning Setting:} The entire MDP specification $\mathcal{M} = (\mathcal{S}, \mathcal{A}, P, R, \gamma)$ is given. Computing the optimal policy $\pi^*$ is purely a computational problem, which Dynamic Programming solves offline.
+    \item \textbf{The Learning Setting:} The agent only knows $\mathcal{S}$, $\mathcal{A}$, $\gamma$ (and sometimes $R$). It must infer good behavior purely by taking actions in the environment and observing the consequences.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, minimum width=3.2cm, minimum height=1.2cm, align=center, thick},
+    arrow/.style={-{Stealth[scale=1.0]}, thick}
+]
+    \node[box] (agent) at (0, 0) {\textbf{Agent}};
+    \node[box] (env) at (6.5, 0) {\textbf{Environment (MDP)}};
+
+    \draw[arrow] (agent.north east) to[bend left=25] node[above] {action $a_t$} (env.north west);
+    \draw[arrow] (env.south west) to[bend left=25] node[below] {state $s_{t+1}$, reward $r_t$} (agent.south east);
+\end{tikzpicture}
+\caption{The standard agent-environment interaction cycle in reinforcement learning.}
+\label{fig:agent_env}
+\end{figure}
+
+\subsection{The Learning Problem: The Agent's View vs.\ The Underlying MDP}
+To appreciate the learning challenge, consider the discrepancy between reality and the learner's perception:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{The Underlying MDP:} The true environment comprises state transition distributions $P(s' \mid s, a)$ and stochastic reward distributions $R(s, a, s')$. For example, in a 3-state environment with states $\{s_1, s_2, s_3\}$ and discount factor $\gamma = 0.9$, taking action $\text{RED}$ or $\text{BLUE}$ moves the agent between states with specific probabilities and immediate rewards (e.g., transition $(s_1, \text{RED}) \to s_1$ with prob.\ $0.5$ and reward $0$, or $(s_1, \text{RED}) \to s_2$ with prob.\ $0.5$ and reward $-1$).
+    \item \textbf{The Agent's View:} The agent initially perceives only a bare set of discrete states $\{s_1, s_2, s_3\}$ and available actions (e.g., $\{\text{RED}, \text{BLUE}\}$). The underlying transition probabilities and reward distributions are unknown black boxes that can only be probed via sequential interaction.
+\end{itemize}
+
+\subsection{Histories and Learning Algorithms}
+During continuous interaction:
+\begin{enumerate}[leftmargin=1.5em]
+    \item From the current state $s_t$, the agent selects and executes an action $a_t$.
+    \item The environment (underlying MDP) decides the next state $s_{t+1}$ and reward $r_t$.
+    \item This produces an observed sequence of experience. A possible trajectory might look like:
+    \[
+        s_2, \text{RED}, -2, s_3, \text{BLUE}, 1, s_1, \text{RED}, 0, s_1, \dots
+    \]
+\end{enumerate}
+This history conveys empirical information about the MDP to the agent. Formally, a \textbf{$t$-length history} $h_t$ is defined as:
+\begin{equation}
+    h_t = (s_0, a_0, r_0, s_1, a_1, r_1, \dots, s_t), \quad \text{for } t \ge 0.
+    \label{eq:history}
+\end{equation}
+A \textbf{learning algorithm} $\mathcal{L}$ maps histories to (distributions over) actions:
+\begin{equation}
+    \mathcal{L} : \mathcal{H}_t \to \Delta(\mathcal{A}), \quad \text{where } a_t \sim \mathcal{L}(h_t).
+\end{equation}
+The core question of reinforcement learning is: \emph{Can the agent eventually take optimal actions purely by learning from history?}
+
+\section{The Two Fundamental Learning Problems: Prediction and Control}
+
+Reinforcement learning without an explicit model decomposes into two primary problems:
+
+\subsection{1. The Prediction Problem (Policy Evaluation)}
+Given a fixed policy $\pi$, the prediction objective is to estimate its state-value function $v_\pi$ (or action-value function $q_\pi$) purely from experience generated by following $\pi$.
+
+At each discrete time step $t$, the learning algorithm provides an estimate $\hat{V}_t$. The mathematical goal is asymptotic convergence to the true value function:
+\begin{equation}
+    \lim_{t \to \infty} \hat{V}_t = v_\pi.
+    \label{eq:prediction_objective}
+\end{equation}
+
+\subsection{2. The Control Problem (Policy Optimization)}
+The control objective is to find a policy that behaves (nearly) optimally, again purely from experience with no access to $P$ or $R$.
+
+Formally, over an expanding horizon $H$, the fraction of time steps where the learning algorithm selects an optimal action must converge to 1:
+\begin{equation}
+    \lim_{H \to \infty} \frac{1}{H} \sum_{t=0}^{H-1} \Pr\left\{a_t \sim \mathcal{L}(h_t) \text{ is optimal for } s_t\right\} = 1.
+    \label{eq:control_objective}
+\end{equation}
+
+\section{A Model-Based Reinforcement Learning Approach}
+
+Before developing model-free methods (such as Monte-Carlo techniques), a natural and intuitive baseline is the \textbf{model-based approach}.
+
+\subsection{The Certainty Equivalence Principle}
+A \textbf{model} is an estimate of the MDP, updated based on observed experience:
+\begin{itemize}[leftmargin=1.5em]
+    \item The agent maintains empirical estimates $\hat{P}$ and $\hat{R}$ of the unknown true transition probabilities $P$ and reward function $R$.
+    \item As the agent gathers more experience, it drives $\hat{P} \to P$ and $\hat{R} \to R$.
+    \item At convergence, acting optimally for the estimated MDP $(\mathcal{S}, \mathcal{A}, \hat{P}, \hat{R}, \gamma)$ is guaranteed to be optimal for the original MDP $(\mathcal{S}, \mathcal{A}, P, R, \gamma)$.
+\end{itemize}
+
+\subsection{Exploration and the GLIE Property}
+To ensure that empirical estimates converge globally to their true expectations, \textbf{the agent must visit every state-action pair infinitely often}. This highlights the necessity of balancing exploration and exploitation. A common condition ensuring convergence is \textbf{GLIE} (\emph{Greedy in the Limit with Infinite Exploration}):
+\begin{enumerate}[label=(\roman*)]
+    \item Every state-action pair $(s, a)$ is visited infinitely often:
+    \begin{equation}
+        \lim_{t \to \infty} N_t(s, a) = \infty.
+    \end{equation}
+    \item The action selection policy converges to the greedy policy in the limit:
+    \begin{equation}
+        \lim_{t \to \infty} \epsilon_t = 0.
+    \end{equation}
+\end{enumerate}
+
+\subsection{The Complete Model-Based RL Algorithm}
+
+The algorithm operates in three distinct phases: initialization, interaction/planning, and empirical model updating.
+
+\subsubsection{Phase 1: Initialization}
+The agent initializes empirical transition counts, accumulated rewards, visit counters, and a validity indicator:
+\begin{itemize}[leftmargin=1.5em]
+    \item For all $s, s' \in \mathcal{S}$ and $a \in \mathcal{A}$:
+    \[
+        \hat{P}[s][a][s'] \leftarrow 0, \quad \hat{R}[s][a][s'] \leftarrow 0
+    \]
+    \[
+        \text{totalTransitions}[s][a][s'] \leftarrow 0, \quad \text{totalReward}[s][a][s'] \leftarrow 0
+    \]
+    \item For all $s \in \mathcal{S}$ and $a \in \mathcal{A}$:
+    \[
+        \text{totalVisits}[s][a] \leftarrow 0
+    \]
+    \item $\text{modelValid} \leftarrow \text{False}$
+    \item Assume that the agent begins at initial state $s^0$.
+\end{itemize}
+
+\subsubsection{Phase 2: Main Interaction Loop}
+For every step $t = 0, 1, 2, \dots$:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Action Selection:}
+    \begin{itemize}
+        \item \textbf{If} $\text{modelValid}$ is $\text{True}$:
+        Solve the currently estimated MDP using Dynamic Programming:
+        \begin{equation}
+            \pi^{\text{opt}} \leftarrow \text{MDPPlan}(\mathcal{S}, \mathcal{A}, \hat{P}, \hat{R}, \gamma).
+        \end{equation}
+        Select action $a^t$ using $\epsilon_t$-greedy exploration:
+        \begin{equation}
+            a^t \leftarrow \begin{cases}
+                \pi^{\text{opt}}(s^t) & \text{with probability } 1 - \epsilon_t, \\
+                \text{UniformRandom}(\mathcal{A}) & \text{with probability } \epsilon_t.
+            \end{cases}
+        \end{equation}
+        \item \textbf{Else} ($\text{modelValid}$ is $\text{False}$):
+        \begin{equation}
+            a^t \leftarrow \text{UniformRandom}(\mathcal{A}).
+        \end{equation}
+    \end{itemize}
+    \item \textbf{Environment Transition:} Execute action $a^t$; obtain reward $r^t$ and arrival state $s^{t+1}$.
+    \item \textbf{Model Update:} Call subroutine $\text{UpdateModel}(s^t, a^t, r^t, s^{t+1})$.
+\end{enumerate}
+
+\subsubsection{Phase 3: Model Update Subroutine: $\text{UpdateModel}(s, a, r, s')$}
+When transition tuple $(s, a, r, s')$ is observed, the model counters and maximum likelihood estimates are updated:
+\begin{align}
+    \text{totalTransitions}[s][a][s'] &\leftarrow \text{totalTransitions}[s][a][s'] + 1 \\
+    \text{totalReward}[s][a][s'] &\leftarrow \text{totalReward}[s][a][s'] + r \\
+    \text{totalVisits}[s][a] &\leftarrow \text{totalVisits}[s][a] + 1
+\end{align}
+The normalized empirical model estimates are recomputed:
+\begin{equation}
+    \forall s'' \in \mathcal{S}: \quad \hat{P}[s][a][s''] \leftarrow \frac{\text{totalTransitions}[s][a][s'']}{\text{totalVisits}[s][a]}
+\end{equation}
+\begin{equation}
+    \hat{R}[s][a][s'] \leftarrow \frac{\text{totalReward}[s][a][s']}{\text{totalTransitions}[s][a][s']}
+\end{equation}
+Finally, the algorithm verifies whether every state-action pair has been sampled at least once:
+\begin{align*}
+    &\textbf{If } \neg\,\text{modelValid}: \\
+    &\quad \textbf{If } \forall s'' \in \mathcal{S}, \; \forall a'' \in \mathcal{A} : \text{totalVisits}[s''][a''] \ge 1: \\
+    &\quad \quad \text{modelValid} \leftarrow \text{True}
+\end{align*}
+Until $\text{modelValid} = \text{True}$, the estimated transition model contains unvisited pairs without a valid transition distribution, so the agent selects actions uniformly at random.
+
+\section{Discussion: Properties and Limitations}
+
+\subsection{Performance and Convergence}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Sub-linear Sub-optimal Actions:} Under an appropriate decaying exploration schedule (e.g., $\epsilon_t \to 0$), this algorithm incurs a \textbf{sub-linear number of sub-optimal actions} over horizon $H$. In the language of regret minimization, the cumulative regret satisfies $R(H) = o(H)$, guaranteeing that the time-averaged regret asymptotically vanishes:
+    \begin{equation}
+        \lim_{H \to \infty} \frac{R(H)}{H} = 0.
+    \end{equation}
+    \item \textbf{Optimization Potential:} The tabular baseline can be substantially improved in practical implementations, notably with respect to computational complexity (e.g., incremental dynamic programming or prioritized sweeping rather than full replanning from scratch) and directed exploration (e.g., upper confidence bounds or optimism in the face of uncertainty).
+    \item \textbf{Ergodicity Requirements:} To guarantee that empirical frequencies converge to optimal behavior under a single continuous trajectory, the underlying MDP must satisfy \textbf{irreducibility} (every state is reachable from any other state) and \textbf{aperiodicity}.
+\end{itemize}
+
+\subsection{Why is this Method ``Model-Based''?}
+This algorithm is strictly \emph{model-based} because it explicitly constructs, maintains, and updates an internal representation of the environment's dynamics $(\hat{P}, \hat{R})$ and then uses an offline planning routine ($\text{MDPPlan}$) to derive policies from that learned model.
+
+\subsection{The Memory Bottleneck and the Motivation for Model-Free Methods}
+The defining bottleneck of tabular model-based RL lies in its memory and computational scaling:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Memory Footprint:} Maintaining the empirical transition distribution $\hat{P}[s][a][s']$ requires storing an entry for every combination of source state, action, and target state, giving:
+    \begin{equation}
+        \Theta(|\mathcal{S}|^2 |\mathcal{A}|) \quad \text{memory}.
+    \end{equation}
+    In environments with large state spaces, quadratic scaling $|\mathcal{S}|^2$ is completely prohibitive.
+    \item \textbf{The Road Ahead: Model-Free RL:} In upcoming lectures on \textbf{Monte-Carlo methods} and \textbf{Temporal-Difference learning}, we study \emph{model-free} approaches. Model-free methods bypass the estimation of $\hat{P}$ and $\hat{R}$ entirely. Instead, they estimate state or action values directly from sampled return trajectories. Consequently, model-free control requires only:
+    \begin{equation}
+        \Theta(|\mathcal{S}| |\mathcal{A}|) \quad \text{memory},
+    \end{equation}
+    providing a substantial reduction in storage while retaining convergence to optimal behavior.
+\end{itemize}
+
+\section*{Key Takeaways}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Planning vs.\ Learning:} Dynamic Programming plans offline assuming complete knowledge of $P$ and $R$. In the learning setting, $P$ and $R$ are unknown, and the agent must infer optimal behavior purely from history tuples $h_t = (s_0, a_0, r_0, \dots, s_t)$.
+    \item \textbf{Prediction vs.\ Control:} Prediction evaluates $v_\pi$ for a fixed policy $\pi$ ($\lim_{t \to \infty} \hat{V}_t = v_\pi$). Control optimizes policy performance to act optimally almost always ($\lim_{H \to \infty} \frac{1}{H} \sum_{t=0}^{H-1} \Pr\{a_t \text{ is optimal}\} = 1$).
+    \item \textbf{Model-Based Certainty Equivalence:} Computes empirical estimates $\hat{P}$ and $\hat{R}$ from sample counts, and solves the estimated MDP via $\text{MDPPlan}$ once all state-action pairs have been visited at least once.
+    \item \textbf{Exploration via GLIE:} To guarantee convergence, the exploration strategy must satisfy GLIE (Greedy in the Limit with Infinite Exploration), visiting all $(s, a)$ infinitely often while decaying exploration $\epsilon_t \to 0$.
+    \item \textbf{Space Complexity Advantage of Model-Free Methods:} Tabular model-based RL requires $\Theta(|\mathcal{S}|^2|\mathcal{A}|)$ memory to store transition probabilities. In contrast, model-free methods (e.g., Monte-Carlo methods) learn value functions directly, requiring only $\Theta(|\mathcal{S}||\mathcal{A}|)$ memory.
+\end{itemize}
+
+\end{document}
