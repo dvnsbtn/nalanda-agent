@@ -1,0 +1,346 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Monte-Carlo Control}
+\author{\textbf{Instructor:} Dr.~Prashant Trivedi \\
+\text{BITS Pilani --- Computer Science and Information Systems}}
+\date{September 21, 2026}
+
+\begin{document}
+\maketitle
+
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1.5em}
+
+\section{Recap: Monte-Carlo Prediction}
+
+Monte-Carlo (MC) methods learn value functions directly from sample sequences of states, actions, and rewards obtained through interaction with the environment. Unlike Dynamic Programming (DP), MC methods require no prior model of transition probabilities or reward distributions.
+
+\subsection{Return and Value Function}
+In an episodic Markov Decision Process (MDP), the \emph{return} $G_t$ is the accumulated discounted reward received following time step $t$ until the end of the episode at horizon $T$:
+\begin{equation}
+G_t = R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \dots = \sum_{k=0}^{\infty} \gamma^k R_{t+k+1},
+\label{eq:return}
+\end{equation}
+where $\gamma \in [0, 1]$ is the discount factor. The objective of policy evaluation (prediction) is to estimate the state-value function $v_\pi(s)$ under a specified policy $\pi$:
+\begin{equation}
+v_\pi(s) = \mathbb{E}_\pi [G_t \mid S_t = s].
+\end{equation}
+
+\subsection{Estimators and Convergence Properties}
+Let $G(s, i, j)$ denote the sampled return observed following the $j$-th visit to state $s$ within episode $i$. Let $\mathbf{1}(s, i, j)$ be an indicator variable equal to $1$ if state $s$ is visited at least $j$ times in episode $i$, and $0$ otherwise. Furthermore, let $\text{times}(s, i)$ denote the total number of visits to state $s$ during episode $i$.
+
+The corresponding sample-average estimators across $N$ episodes are defined as follows:
+\begin{align}
+\hat{V}_{\text{Second-visit}}^N(s) &= \frac{\sum_{i=1}^N G(s, i, 2)}{\sum_{i=1}^N \mathbf{1}(s, i, 2)}, \label{eq:second_visit} \\
+\hat{V}_{\text{Last-visit}}^N(s) &= \frac{\sum_{i=1}^N G(s, i, \text{times}(s, i))}{\sum_{i=1}^N \mathbf{1}(s, i, \text{times}(s, i))}. \label{eq:last_visit}
+\end{align}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{First-visit, second-visit, and every-visit estimators:} These estimators are \emph{consistent} estimators of $v_\pi(s)$. By the Law of Large Numbers, each observed return is conditionally independent and identically distributed (or asymptotically unbiased), ensuring convergence to $v_\pi(s)$ as the visit count approaches infinity.
+    \item \textbf{Last-visit estimator:} The last-visit estimator \emph{does not} possess the convergence property. The condition that a visit is the ``last visit'' conditions on future events within the episode (namely, that the state is never re-entered before termination), thereby violating the Markov property and introducing systematic conditioning bias.
+\end{itemize}
+
+\subsection{Incremental Online Implementation}
+Rather than storing all past returns in memory, the sample mean can be maintained incrementally. Let $\hat{V}_t(s)$ be the estimate after observing $t$ visits to state $s$:
+\begin{align}
+\hat{V}_t(s) &= \frac{1}{t} \sum_{i=1}^t G(s, i, 1) \notag \\
+&= \frac{1}{t} \left[ (t - 1)\hat{V}_{t-1}(s) + G(s, t, 1) \right] \notag \\
+&= \hat{V}_{t-1}(s) + \alpha_t \left[ G(s, t, 1) - \hat{V}_{t-1}(s) \right], \label{eq:incremental_update}
+\end{align}
+where $\alpha_t = \frac{1}{t}$ and $\hat{V}_0(s) = 0$. Consequently, the agent only needs to track the running counter $t$ and current estimate $\hat{V}_t(s)$.
+
+\subsubsection{Robbins-Monro Convergence Conditions}
+More generally, update rules of the stochastic approximation form:
+\begin{equation}
+\hat{V}_t(s) \leftarrow (1 - \alpha_t)\hat{V}_{t-1}(s) + \alpha_t G_t = \hat{V}_{t-1}(s) + \alpha_t \left[ G_t - \hat{V}_{t-1}(s) \right]
+\end{equation}
+converge to $v_\pi(s)$ almost surely for arbitrary but bounded initial estimates $\hat{V}_0(s)$, provided that the sequence of step sizes $\{\alpha_t\}$ satisfies the \emph{Robbins-Monro conditions}:
+\begin{equation}
+\sum_{t=1}^{\infty} \alpha_t = \infty \quad \text{and} \quad \sum_{t=1}^{\infty} \alpha_t^2 < \infty.
+\label{eq:robbins_monro}
+\end{equation}
+The condition $\sum \alpha_t = \infty$ ensures that the step sizes are large enough to overcome arbitrary initial conditions and sample noise, while $\sum \alpha_t^2 < \infty$ ensures that step sizes diminish sufficiently fast to guarantee convergence without persistent variance. The choice $\alpha_t = 1/t$ satisfies these criteria since the harmonic series diverges whereas $\sum 1/t^2 = \pi^2/6 < \infty$.
+
+---
+
+\section{Monte-Carlo Estimation of Action Values}
+
+\subsection{Motivation: Model-Free Control}
+If an explicit transition and reward model $\mathcal{P}_{ss'}^a, \mathcal{R}_s^a$ is available, knowledge of state values $v_\pi(s)$ is sufficient for decision making via a one-step lookahead:
+\begin{equation}
+\pi'(s) = \arg\max_{a \in \mathcal{A}(s)} \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma v_\pi(s') \right].
+\end{equation}
+Without a model, state transitions cannot be predicted ahead of time. Hence, state values $v_\pi(s)$ alone are insufficient for policy improvement. Model-free algorithms must instead estimate the \emph{action-value function}:
+\begin{equation}
+q_\pi(s, a) = \mathbb{E}_\pi [G_t \mid S_t = s, A_t = a].
+\end{equation}
+MC estimation of $q_\pi(s, a)$ operates identically to that of $v_\pi(s)$, except that visits are registered to \emph{state-action pairs} $(s, a)$ rather than states $s$ alone, using either first-visit or every-visit averaging.
+
+\subsection{The Exploration Problem and Exploring Starts}
+If a policy $\pi$ is deterministic, an agent executing $\pi$ from state $s$ will repeatedly select only $\pi(s)$. Consequently, many state-action pairs $(s, a)$ with $a \ne \pi(s)$ may never be visited, precluding accurate estimation of $q_\pi(s, a)$.
+
+\begin{definition}[\textbf{Exploring Starts (ES)}]
+Under the Exploring Starts assumption, every episode starts at a state-action pair $(S_0, A_0)$ selected such that every pair $(s, a) \in \mathcal{S} \times \mathcal{A}$ has non-zero probability of being selected as the trajectory starting point:
+\begin{equation}
+P(S_0 = s, A_0 = a) > 0 \quad \forall s \in \mathcal{S}, \; a \in \mathcal{A}(s).
+\end{equation}
+\end{definition}
+Exploring Starts guarantees that every pair $(s, a)$ is visited infinitely often in the limit of infinite episodes, sidestepping the exploration challenge entirely by design rather than through active exploration by the policy.
+
+---
+
+\section{Generalized Policy Iteration in Monte-Carlo Control}
+
+Monte-Carlo Control adapts the Generalized Policy Iteration (GPI) framework. Rather than performing exhaustive Dynamic Programming sweeps over the full state space, policy evaluation and improvement interact iteratively via sampled trajectories:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Evaluation:} Sample returns from complete episodes are used to drive $Q(s, a) \to q_\pi(s, a)$.
+    \item \textbf{Improvement:} The policy $\pi$ is updated to be greedy (or $\varepsilon$-greedy) with respect to the updated action values $Q(s, a)$.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[node distance=3.5cm, auto, >=Latex]
+    \node [draw, rounded corners, minimum width=2.5cm, minimum height=1.2cm, align=center, thick] (pi) {$\pi$};
+    \node [draw, rounded corners, minimum width=2.5cm, minimum height=1.2cm, align=center, thick, right=of pi] (Q) {$Q$};
+
+    \draw [->, thick] (pi.north) to [bend left=45] node [above] {evaluation (returns from sample episodes)} (Q.north);
+    \draw [->, thick] (Q.south) to [bend left=45] node [below] {improvement ($\arg\max_a$ or $\varepsilon$-greedy)} (pi.south);
+\end{tikzpicture}
+\end{center}
+
+---
+
+\section{Monte Carlo with Exploring Starts (MC-ES)}
+
+\subsection{Algorithmic Mechanism}
+In classical DP policy iteration, policy evaluation runs to asymptotic convergence before updating the policy. In contrast, MC-ES performs policy improvement on an episode-by-episode basis:
+\begin{enumerate}[leftmargin=1.5em]
+    \item After an episode is generated, return $G$ is computed backwards.
+    \item For every pair $(s, a)$ visited for the first time in the episode, $Q(s, a)$ is updated with the observed sample return.
+    \item Immediately for each visited state, the policy is updated greedily:
+    \begin{equation}
+    \pi(s) \leftarrow \arg\max_{a} Q(s, a).
+    \end{equation}
+\end{enumerate}
+
+\begin{algorithm}[H]
+\caption{Monte Carlo ES (Exploring Starts) for Estimating $\pi \approx \pi^*$}
+\label{alg:mces}
+\begin{algorithmic}[1]
+\State \textbf{Initialize:}
+\State \quad $\pi(s) \in \mathcal{A}(s)$ arbitrarily, $\forall s \in \mathcal{S}$
+\State \quad $Q(s, a) \in \mathbb{R}$ arbitrarily, $\forall s \in \mathcal{S}, a \in \mathcal{A}(s)$
+\State \quad $\text{Returns}(s, a) \leftarrow \text{empty list}, \forall s \in \mathcal{S}, a \in \mathcal{A}(s)$
+\Repeat
+    \State Choose $S_0 \in \mathcal{S}, A_0 \in \mathcal{A}(S_0)$ randomly such that all pairs have probability $> 0$
+    \State Generate an episode from $S_0, A_0$ following $\pi$: $S_0, A_0, R_1, S_1, A_1, \dots, R_T, S_T$
+    \State $G \leftarrow 0$
+    \For{$t = T - 1, T - 2, \dots, 0$}
+        \State $G \leftarrow \gamma G + R_{t+1}$
+        \If{$(S_t, A_t)$ does not appear in $(S_0, A_0), (S_1, A_1), \dots, (S_{t-1}, A_{t-1})$}
+            \State Append $G$ to $\text{Returns}(S_t, A_t)$
+            \State $Q(S_t, A_t) \leftarrow \text{average}(\text{Returns}(S_t, A_t))$
+            \State $\pi(S_t) \leftarrow \arg\max_a Q(S_t, a)$
+        \EndIf
+    \EndFor
+\Until{forever}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{remark}
+Algorithm~\ref{alg:mces} specifies first-visit updates; every-visit updates are also applicable. While formal mathematical proof of convergence of MC-ES to $\pi^*$ remains an open theoretical problem under general conditions, convergence is empirically robust.
+\end{remark}
+
+---
+
+\section{Case Study: Blackjack}
+
+\subsection{MDP Formulation}
+Blackjack provides an episodic testbed where calculating the transition probability model $\mathcal{P}_{ss'}^a$ is analytically tedious due to card-drawing combinations, making it an ideal candidate for Monte-Carlo methods and impractical for Dynamic Programming.
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{State Space:} 3-tuple consisting of:
+    \begin{enumerate}[label=(\alph*)]
+        \item Player's current sum ($12$ to $21$).
+        \item Dealer's showing open card ($\text{Ace}$ to $10$).
+        \item Usable ace indicator (Boolean: whether player holds an Ace usable as 11 without busting).
+    \end{enumerate}
+    \item \textbf{Action Space:} $\mathcal{A} = \{\text{\emph{hit}} \text{ (take another card)}, \text{\emph{stick}} \text{ (terminate turn)}\}$.
+    \item \textbf{Reward Function:} $R = +1$ (player win), $R = -1$ (player loss/bust), $R = 0$ (draw). All intermediate transition rewards are $0$; reward is delivered solely at the terminal transition. Discount factor $\gamma = 1$.
+    \item \textbf{Exploring Starts Implementation:} Any configuration of player sum, dealer card, and usable ace, paired with either \emph{hit} or \emph{stick}, can be initialized artificially at the start of simulated episodes.
+\end{itemize}
+
+\subsection{Empirical Observations}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Fixed Policy Benchmark:} Evaluating the heuristic policy ``stick only on 20 or 21'' via MC prediction produces a stable but suboptimal value profile.
+    \item \textbf{Control via MC-ES:} Running MC-ES recovers the optimal strategy across several hundred thousand episodes: the agent hits on low sums and sticks near 20. Holding a usable ace grants a buffer against busting, allowing the player to hit aggressively on higher sums.
+\end{itemize}
+
+---
+
+\section{On-Policy vs.\ Off-Policy Learning}
+
+Control algorithms are broadly divided into two foundational paradigms:
+\begin{definition}[\textbf{On-Policy Methods}]
+Methods that attempt to evaluate and improve the identical policy that is actively used to make decisions and generate experience.
+\end{definition}
+
+\begin{definition}[\textbf{Off-Policy Methods}]
+Methods that evaluate or improve a policy (termed the \emph{target policy} $\pi$) that is distinct from the policy used to collect behavioral trajectories (termed the \emph{behavior policy} $b$).
+\end{definition}
+
+MC-ES is on-policy, but relies on artificial starting states. To deploy Monte-Carlo control in real systems where arbitrary starts are impossible (e.g., initializing an autonomous vehicle mid-collision), the Exploring Starts assumption must be dropped.
+
+---
+
+\section{On-Policy Control without Exploring Starts}
+
+\subsection{Soft Policies and $\varepsilon$-Greedy Exploration}
+To eliminate the Exploring Starts assumption while maintaining infinite exploration, the policy itself must ensure ongoing sampling of all available actions.
+\begin{definition}[\textbf{$\varepsilon$-Soft Policy}]
+A policy $\pi$ is \emph{$\varepsilon$-soft} if there exists $\varepsilon > 0$ such that for all states $s \in \mathcal{S}$ and actions $a \in \mathcal{A}(s)$:
+\begin{equation}
+\pi(a \mid s) \ge \frac{\varepsilon}{|\mathcal{A}(s)|}.
+\end{equation}
+\end{definition}
+
+The standard realization of an $\varepsilon$-soft policy is the \textbf{$\varepsilon$-greedy policy}:
+\begin{equation}
+\pi(a \mid s) = 
+\begin{cases}
+1 - \varepsilon + \dfrac{\varepsilon}{|\mathcal{A}(s)|}, & \text{if } a = \arg\max_{a'} Q(s, a'), \\[10pt]
+\dfrac{\varepsilon}{|\mathcal{A}(s)|}, & \text{otherwise}.
+\end{cases}
+\label{eq:eps_greedy}
+\end{equation}
+Under this rule, non-greedy actions are explored with total probability $\varepsilon$, while the greedy action receives probability $1 - \varepsilon + \frac{\varepsilon}{|\mathcal{A}(s)|}$.
+
+\subsection{On-Policy First-Visit MC Control Algorithm}
+
+\begin{algorithm}[H]
+\caption{On-Policy First-Visit MC Control (for $\varepsilon$-soft policies)}
+\label{alg:onpolicy_mc}
+\begin{algorithmic}[1]
+\State \textbf{Parameter:} small $\varepsilon > 0$
+\State \textbf{Initialize:}
+\State \quad $\pi \leftarrow \text{an arbitrary } \varepsilon\text{-soft policy}$
+\State \quad $Q(s, a) \in \mathbb{R}$ arbitrarily, $\forall s \in \mathcal{S}, a \in \mathcal{A}(s)$
+\State \quad $\text{Returns}(s, a) \leftarrow \text{empty list}, \forall s \in \mathcal{S}, a \in \mathcal{A}(s)$
+\Repeat
+    \State Generate an episode following $\pi$: $S_0, A_0, R_1, S_1, A_1, \dots, R_T, S_T$
+    \State $G \leftarrow 0$
+    \For{$t = T - 1, T - 2, \dots, 0$}
+        \State $G \leftarrow \gamma G + R_{t+1}$
+        \If{$(S_t, A_t)$ does not appear in $(S_0, A_0), (S_1, A_1), \dots, (S_{t-1}, A_{t-1})$}
+            \State Append $G$ to $\text{Returns}(S_t, A_t)$
+            \State $Q(S_t, A_t) \leftarrow \text{average}(\text{Returns}(S_t, A_t))$
+            \State $A^* \leftarrow \arg\max_a Q(S_t, a)$
+            \For{all $a \in \mathcal{A}(S_t)$}
+                \State $\pi(a \mid S_t) \leftarrow 
+                \begin{cases} 
+                1 - \varepsilon + \dfrac{\varepsilon}{|\mathcal{A}(S_t)|}, & \text{if } a = A^*, \\[6pt]
+                \dfrac{\varepsilon}{|\mathcal{A}(S_t)|}, & \text{if } a \ne A^*
+                \end{cases}$
+            \EndFor
+        \EndIf
+    \EndFor
+\Until{forever}
+\end{algorithmic}
+\end{algorithm}
+
+---
+
+\section{Policy Improvement Theorem for $\varepsilon$-Soft Policies}
+
+\subsection{Formal Proof of Monotonic Improvement}
+To justify that updating an $\varepsilon$-soft policy $\pi$ to an $\varepsilon$-greedy policy $\pi'$ w.r.t.\ $q_\pi$ guarantees improvement, we verify the condition of the Policy Improvement Theorem:
+\begin{equation}
+q_\pi(s, \pi'(s)) = \sum_{a \in \mathcal{A}(s)} \pi'(a \mid s) q_\pi(s, a) \ge v_\pi(s) \quad \forall s \in \mathcal{S}.
+\end{equation}
+
+\begin{proof}
+Expanding $q_\pi(s, \pi'(s))$ using definition~\eqref{eq:eps_greedy}:
+\begin{align}
+q_\pi(s, \pi'(s)) &= \sum_{a} \pi'(a \mid s) q_\pi(s, a) \notag \\
+&= \sum_{a \ne A^*} \frac{\varepsilon}{|\mathcal{A}(s)|} q_\pi(s, a) + \left( 1 - \varepsilon + \frac{\varepsilon}{|\mathcal{A}(s)|} \right) \max_{a} q_\pi(s, a) \notag \\
+&= \frac{\varepsilon}{|\mathcal{A}(s)|} \sum_{a} q_\pi(s, a) + (1 - \varepsilon) \max_{a} q_\pi(s, a). \label{eq:proof_step2}
+\end{align}
+Because the maximum of a set of numbers is always greater than or equal to any convex combination of those numbers, we can bound $\max_a q_\pi(s, a)$ from below using the distribution over non-exploratory actions induced by the existing $\varepsilon$-soft policy $\pi$:
+\begin{equation}
+\max_{a} q_\pi(s, a) \ge \sum_{a} \left[ \frac{\pi(a \mid s) - \frac{\varepsilon}{|\mathcal{A}(s)|}}{1 - \varepsilon} \right] q_\pi(s, a).
+\label{eq:convex_bound}
+\end{equation}
+Substituting inequality~\eqref{eq:convex_bound} into equation~\eqref{eq:proof_step2}:
+\begin{align}
+q_\pi(s, \pi'(s)) &\ge \frac{\varepsilon}{|\mathcal{A}(s)|} \sum_{a} q_\pi(s, a) + (1 - \varepsilon) \sum_{a} \left[ \frac{\pi(a \mid s) - \frac{\varepsilon}{|\mathcal{A}(s)|}}{1 - \varepsilon} \right] q_\pi(s, a) \notag \\
+&= \frac{\varepsilon}{|\mathcal{A}(s)|} \sum_{a} q_\pi(s, a) + \sum_{a} \pi(a \mid s) q_\pi(s, a) - \frac{\varepsilon}{|\mathcal{A}(s)|} \sum_{a} q_\pi(s, a) \notag \\
+&= \sum_{a} \pi(a \mid s) q_\pi(s, a) \notag \\
+&= v_\pi(s).
+\end{align}
+By the standard Policy Improvement Theorem, since $q_\pi(s, \pi'(s)) \ge v_\pi(s)$ for all $s \in \mathcal{S}$, it follows directly by induction that $v_{\pi'}(s) \ge v_\pi(s)$ for all $s \in \mathcal{S}$.
+\end{proof}
+
+\subsection{Implications and Trade-offs}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Guaranteed Improvement:} Policy improvement is assured at every evaluation step, holding strictly until $\pi$ is optimal among all $\varepsilon$-soft policies.
+    \item \textbf{Suboptimality Trade-off:} The resulting converged policy is optimal strictly within the class of $\varepsilon$-soft policies. It does not converge to the unconstrained optimal policy $\pi^*$, which is typically deterministic.
+    \item \textbf{GLIE Scheduling:} As $\varepsilon \to 0$, the performance gap vanishes. In practice, $\varepsilon$ is annealed across episodes following \emph{Greedy in the Limit with Infinite Exploration} (GLIE) schedules, ensuring both infinite exploration in the limit and asymptotic convergence to $\pi^*$.
+\end{itemize}
+
+---
+
+\section{Summary and Algorithmic Comparison}
+
+\begin{table}[H]
+\centering
+\caption{Comparison of Control Approaches in Reinforcement Learning}
+\label{tab:control_comparison}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Method} & \textbf{Exploration Mechanism} & \textbf{Model Needed?} & \textbf{Target Convergence} \\
+\midrule
+DP Policy Iteration & Full state-space sweeps & Yes ($p(s', r \mid s, a)$) & $\pi^*$ (Exact optimal) \\
+Monte Carlo ES & Exploring Starts ($P(S_0, A_0) > 0$) & No (Sample trajectories) & $\pi^*$ (Conjectured) \\
+On-Policy $\varepsilon$-Greedy MC & $\varepsilon$-Soft policy action selection & No (Sample trajectories) & Optimal $\varepsilon$-soft policy \\
+Off-Policy MC & Importance Sampling (Behavior $b$) & No (Sample trajectories) & $\pi^*$ (Exact optimal) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations of Monte Carlo Control}
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Episodic Restriction:} MC methods strictly require episodic environments that terminate, as returns $G_t$ cannot be computed in continuing non-terminating environments.
+    \item \textbf{Delayed Updates:} The agent must wait until the complete termination of an episode before performing any backward pass or parameter updates.
+    \item \textbf{Transition to Temporal-Difference:} Temporal-Difference (TD) learning eliminates this limitation by bootstrapping: updates are applied after every transition step without waiting for episode termination.
+\end{enumerate}
+
+---
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{First-visit vs.\ Last-visit:} First-visit and every-visit MC estimators are consistent; the last-visit estimator fails to converge due to non-Markovian future conditioning.
+    \item \textbf{Action Values for Model-Free Control:} State values $v_\pi(s)$ require a transition model for lookahead decision making; model-free control strictly requires action values $q_\pi(s, a)$.
+    \item \textbf{Exploring Starts (ES):} Guarantees adequate exploration by randomly initializing trajectories across all $(s, a)$ pairs, enabling policy iteration with deterministic greedy policies.
+    \item \textbf{On-Policy Control without ES:} Soft policies ($\varepsilon$-soft, $\varepsilon$-greedy) ensure continuous exploration from within the decision process, bypassing the need for artificial initial starts.
+    \item \textbf{Policy Improvement for $\varepsilon$-Soft Policies:} Provably guarantees monotonic improvement ($v_{\pi'}(s) \ge v_\pi(s)$) toward the best policy in the $\varepsilon$-soft policy class.
+    \item \textbf{Looking Ahead:} While MC methods require complete episode termination, Temporal-Difference learning allows online step-by-step updates via bootstrapping.
+\end{itemize}
+
+\end{document}
