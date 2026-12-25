@@ -1,0 +1,386 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    citecolor=blue!70!black
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{example}{Example}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: Temporal-Difference Learning --- Prediction}
+\author{Dr.~Prashant Trivedi \\ Department of Computer Science and Information Systems \\ BITS Pilani}
+\date{September 23, 2026}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1em}
+
+\section{Introduction and Recap: Monte Carlo Prediction}
+
+The central goal of policy evaluation (the prediction problem) in reinforcement learning is to estimate the state-value function $v_\pi(s)$ under a given target policy $\pi$:
+\begin{equation}
+    v_\pi(s) \doteq \mathbb{E}_\pi [G_t \mid S_t = s]
+\end{equation}
+where $G_t$ denotes the expected discounted return from time step $t$ onward:
+\begin{equation}
+    G_t \doteq R_t + \gamma R_{t+1} + \gamma^2 R_{t+2} + \dots = \sum_{k=0}^{\infty} \gamma^k R_{t+k}
+\end{equation}
+
+\subsection{Monte Carlo (MC) Methods}
+Monte Carlo methods estimate $v_\pi(s)$ by sampling full trajectories from interactions with the environment and averaging the observed returns:
+\begin{itemize}[noitemsep]
+    \item \textbf{First-visit MC:} Averages the returns following the \emph{first} visit to state $s$ in each episode.
+    \item \textbf{Every-visit MC:} Averages the returns following \emph{every} visit to state $s$ across all episodes.
+\end{itemize}
+
+When written as an incremental, constant-step-size update rule, the value estimate after observing an episode is given by:
+\begin{equation}
+    \hat{V}(S_t) \leftarrow \hat{V}(S_t) + \alpha \Big[ G_t - \hat{V}(S_t) \Big]
+    \label{eq:mc_update}
+\end{equation}
+where $\alpha \in (0, 1]$ is the step-size parameter (learning rate), and $G_t$ is the actual complete return accumulated from time step $t$ until the episode terminates.
+
+\subsection{Critical Issues with Monte Carlo Prediction}
+Although Monte Carlo methods are unbiased and easy to understand, they suffer from notable drawbacks:
+\begin{enumerate}
+    \item \textbf{Offline / Episodic constraint:} The agent must wait until the episode completely terminates before the target return $G_t$ is known. No value updates can occur mid-episode.
+    \item \textbf{Inapplicability to continuing tasks:} Tasks that run indefinitely without reaching a terminal absorbing state cannot be handled naturally by pure Monte Carlo approaches.
+    \item \textbf{High variance:} Because $G_t$ depends on every random transition and reward along an entire sequence of steps, its sample variance can be extremely high, slowing down convergence.
+\end{enumerate}
+
+---
+
+\section{The Intuition: Driving Home (Jhunjhunu to MG Mall)}
+
+To appreciate why updating before an episode finishes is both intuitive and necessary, consider the following driving thought experiment.
+
+\begin{example}[Predicting Total Travel Time]
+Suppose you are driving from home to MG Mall in Jhunjhunu. At several intermediate landmarks, you observe the elapsed time and re-estimate the remaining driving time, thereby producing an updated prediction of the \emph{total} trip time.
+\end{example}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{State / Landmark} & \textbf{Elapsed Time (min)} & \textbf{Predicted Remaining (min)} & \textbf{Predicted Total (min)} \\
+\midrule
+Leaving home & $0$ & $30$ & $30$ \\
+Reach car, raining & $5$ & $35$ & $40$ \\
+Exit highway & $20$ & $15$ & $35$ \\
+Behind truck & $30$ & $10$ & $40$ \\
+Enter mall parking & $40$ & $3$ & $43$ \\
+Arrive at mall & $43$ & $0$ & $43$ \\
+\bottomrule
+\end{tabular}
+\caption{Driving time predictions at consecutive landmarks.}
+\label{tab:drive_example}
+\end{table}
+
+\subsection{Comparing Update Philosophies}
+
+\paragraph{The Monte Carlo Philosophy:}
+Under MC, you must wait until you physically reach the mall at minute $43$. Only then is the final outcome ($43\text{ minutes}$) known. You then retroactively adjust every intermediate prediction along the trajectory toward $43$:
+\begin{equation*}
+    \text{Error signal: } G - \hat{V}(S_t) = 43 - \hat{V}(S_t) \quad \text{(available only at terminal arrival)}
+\end{equation*}
+
+\paragraph{The Temporal-Difference Philosophy:}
+Notice that at minute $5$, when it started raining, you already anticipated a delay, jumping your estimate from $30$ to $40$. Later, upon exiting the highway at minute $20$, smooth traffic causes your total predicted time to drop to $35$. 
+
+Why wait until minute $43$ to realize that your minute-$5$ estimate of $40$ was too pessimistic compared to the highway exit evidence? Under TD:
+\begin{itemize}[noitemsep]
+    \item As soon as you transition to the next landmark, you immediately correct your previous prediction toward the new prediction.
+    \item You do \emph{not} wait for the drive to finish.
+    \item \textbf{Error signal:} $\hat{V}(S_{t+1}) - \hat{V}(S_t)$ (incorporating the immediate elapsed duration/cost), available \emph{one step later}.
+\end{itemize}
+
+\begin{quote}
+\textbf{Key Realization: Bootstrapping.} 
+Temporal-Difference methods use a \emph{guess to update another guess}. Updating value estimates based on other learned value estimates without waiting for the final outcome is called \textbf{bootstrapping}. It is arguably the central foundational concept of reinforcement learning.
+\end{quote}
+
+---
+
+\section{Bootstrapping and Tabular $\text{TD}(0)$}
+
+\subsection{Formal Derivation of Bootstrapping}
+Suppose our current estimate of the state-value function before observing a trajectory is $\hat{V}_t$, and we observe the sample episode:
+\begin{equation*}
+    S_0 = s_2, \; R_0 = 2, \; S_1 = s_3, \; R_1 = 1, \; S_2 = s_3, \; R_2 = 1, \; S_3 = s_3, \; R_3 = 2, \; S_4 = s_2, \; R_4 = 1, \; S_5 = s_\top
+\end{equation*}
+where $s_\top$ represents the absorbing terminal state.
+
+\paragraph{Monte Carlo update for state $s_2$:}
+The agent waits until reaching $s_\top$, computes the full discounted return from $S_0 = s_2$, and updates:
+\begin{equation}
+    \hat{V}_{t+1}(s_2) \leftarrow \hat{V}_t(s_2)(1 - \alpha_{t+1}) + \alpha_{t+1} \underbrace{\Big(2 + \gamma \cdot 1 + \gamma^2 \cdot 1 + \gamma^3 \cdot 2 + \gamma^4 \cdot 1\Big)}_{M: \text{ Monte Carlo Target}}
+\end{equation}
+
+\paragraph{Temporal-Difference $\text{TD}(0)$ update for state $s_2$:}
+The agent does not wait. As soon as transition $(s_2 \to s_3)$ and reward $R_0 = 2$ occur, it bootstraps using the existing value estimate $\hat{V}_t(s_3)$:
+\begin{equation}
+    \hat{V}_{t+1}(s_2) \leftarrow \hat{V}_t(s_2)(1 - \alpha_{t+1}) + \alpha_{t+1} \underbrace{\Big(2 + \gamma \hat{V}_t(s_3)\Big)}_{B: \text{ Bootstrapped Target}}
+\end{equation}
+Target $B$ requires only a single real transition $(S_t, R_t, S_{t+1})$ and the current estimate $\hat{V}_t(S_{t+1})$. No waiting is necessary.
+
+\subsection{The $\text{TD}(0)$ Update Rule and TD Error}
+
+In general, the one-step temporal-difference update, denoted $\text{TD}(0)$, updates the value estimate at each time step $t$ according to:
+\begin{equation}
+    \hat{V}_{t+1}(S_t) \leftarrow \hat{V}_t(S_t) + \alpha_{t+1} \Big[ \underbrace{R_t + \gamma \hat{V}_t(S_{t+1})}_{\text{TD Target}} - \hat{V}_t(S_t) \Big]
+    \label{eq:td0_update}
+\end{equation}
+We define the quantity inside the brackets as the \textbf{TD error}, denoted by $\delta_t$:
+\begin{equation}
+    \delta_t \doteq R_t + \gamma \hat{V}_t(S_{t+1}) - \hat{V}_t(S_t)
+    \label{eq:td_error}
+\end{equation}
+
+\paragraph{Interpretation of Components:}
+\begin{itemize}[noitemsep]
+    \item $\hat{V}_t(S_t)$: Current estimate at time $t$ (\emph{the old guess}).
+    \item $R_t + \gamma \hat{V}_t(S_{t+1})$: The updated estimate formed from one actual sampled reward $R_t$ plus the discounted value of the next state (\emph{the new guess}).
+    \item $\delta_t$: The temporal error, measuring the ``surprise'' or mismatch between consecutive predictions. If $\delta_t = 0$, our predictions are locally self-consistent.
+    \item $\alpha_{t+1}$: The step-size parameter or learning rate.
+\end{itemize}
+
+\paragraph{Connection to the Bellman Expectation Equation:}
+The $\text{TD}(0)$ target is a sample-based, single-step approximation to the Bellman expectation equation for $v_\pi(s)$:
+\begin{equation}
+    v_\pi(s) = \mathbb{E}_\pi \Big[ R_t + \gamma v_\pi(S_{t+1}) \;\Big|\; S_t = s \Big]
+\end{equation}
+While dynamic programming computes this expectation using complete knowledge of the transition dynamics and reward model, $\text{TD}(0)$ samples the transition $R_t + \gamma \hat{V}(S_{t+1})$ directly from experience.
+
+\subsection{Tabular $\text{TD}(0)$ Algorithm}
+
+\begin{center}
+\begin{minipage}{0.95\linewidth}
+\hrule\vspace{0.5em}
+\textbf{Algorithm 1: Tabular $\text{TD}(0)$ for Estimating $v_\pi$}
+\vspace{0.5em}\hrule\vspace{0.5em}
+\begin{enumerate}[leftmargin=1.5em,noitemsep]
+    \item \textbf{Input:} Policy $\pi$ to be evaluated, step size $\alpha \in (0, 1]$, discount factor $\gamma \in [0, 1]$.
+    \item \textbf{Initialize} $\hat{V}(s)$ arbitrarily for all $s \in \mathcal{S}$, with $\hat{V}(\text{terminal}) \doteq 0$.
+    \item \textbf{For each episode do:}
+    \item \quad Initialize state $S$.
+    \item \quad \textbf{For each step of episode do:}
+    \item \qquad $A \leftarrow$ action given by $\pi$ for state $S$
+    \item \qquad Take action $A$; observe immediate reward $R$ and next state $S'$
+    \item \qquad $\hat{V}(S) \leftarrow \hat{V}(S) + \alpha \big[ R + \gamma \hat{V}(S') - \hat{V}(S) \big]$
+    \item \qquad $S \leftarrow S'$
+    \item \quad \textbf{end for} (until $S$ is terminal)
+    \item \textbf{end for}
+\end{enumerate}
+\vspace{0.5em}\hrule
+\end{minipage}
+\end{center}
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=1.3cm, auto]
+    \node[circle, draw, thick, minimum size=0.7cm] (s) {$S_t$};
+    \node[circle, fill=black, inner sep=2pt, below=0.7cm of s] (a) {};
+    \node[circle, draw, thick, minimum size=0.7cm, below=0.7cm of a] (sp) {$S_{t+1}$};
+    
+    \draw[->, thick] (s) -- node[right] {\small action $A_t$} (a);
+    \draw[->, thick] (a) -- node[right] {\small reward $R_t$} (sp);
+\end{tikzpicture}
+\caption{The backup diagram for tabular $\text{TD}(0)$. The value of state node $S_t$ is updated using a single sampled transition through action $A_t$ to reward $R_t$ and successor state $S_{t+1}$.}
+\label{fig:td_backup}
+\end{figure}
+
+Because the update occurs inside the inner step loop, $\text{TD}(0)$ does not require an episode boundary: it runs fully online and applies directly to continuing tasks.
+
+---
+
+\section{The Big Picture: DP vs.\ MC vs.\ TD}
+
+Reinforcement learning prediction methods can be organized along two key dimensions:
+\begin{enumerate}[noitemsep]
+    \item \textbf{Sampling:} Does the algorithm require an explicit model (expected updates), or does it sample trajectories from experience?
+    \item \textbf{Bootstrapping:} Does the algorithm estimate state values using other estimated state values, or does it evaluate whole empirical returns?
+\end{enumerate}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Property} & \textbf{Dynamic Programming} & \textbf{Monte Carlo} & \textbf{TD(0)} \\
+\midrule
+Needs a model? & \textbf{Yes} & \textbf{No} & \textbf{No} \\
+Bootstraps? & \textbf{Yes} & \textbf{No} & \textbf{Yes} \\
+Sample from experience? & \textbf{No} & \textbf{Yes} & \textbf{Yes} \\
+Update timing & Full sweep & End of episode & Every step \\
+Continuing tasks? & \textbf{Yes} & Awkward & \textbf{Yes} \\
+Update target & $\mathbb{E}_\pi [R + \gamma v_\pi(S')]$ & $G_t$ (sample) & $R + \gamma \hat{V}(S')$ \\
+\bottomrule
+\end{tabular}
+\caption{Comparison across the fundamental prediction paradigms.}
+\label{tab:dp_mc_td_comparison}
+\end{table}
+
+As summarized in the lecture:
+\begin{quote}
+``TD learning combines the sampling of Monte Carlo with the bootstrapping of Dynamic Programming. That is why Richard Sutton called it: \emph{`if one had to identify one idea as central and novel to reinforcement learning, it would be TD learning.'}''
+\end{quote}
+
+---
+
+\section{Worked Example: The Random Walk}
+
+\subsection{Problem Formulation}
+Consider a 5-state Markov Reward Process arranged linearly:
+\begin{center}
+\begin{tikzpicture}[>=Stealth, node distance=1.3cm, every node/.style={font=\small}]
+    \node[draw, fill=gray!30, rectangle, minimum size=0.6cm] (TL) {};
+    \node[draw, circle, thick, minimum size=0.65cm, right=of TL] (A) {A};
+    \node[draw, circle, thick, minimum size=0.65cm, right=of A] (B) {B};
+    \node[draw, circle, thick, minimum size=0.65cm, right=of B] (C) {C};
+    \node[draw, circle, thick, minimum size=0.65cm, right=of C] (D) {D};
+    \node[draw, circle, thick, minimum size=0.65cm, right=of D] (E) {E};
+    \node[draw, fill=gray!30, rectangle, minimum size=0.6cm, right=of E] (TR) {};
+    
+    \node[below=0.2cm of C] {\textbf{start}};
+
+    \draw[<->, thick] (TL) -- node[above] {$0$} (A);
+    \draw[<->, thick] (A) -- node[above] {$0$} (B);
+    \draw[<->, thick] (B) -- node[above] {$0$} (C);
+    \draw[<->, thick] (C) -- node[above] {$0$} (D);
+    \draw[<->, thick] (D) -- node[above] {$0$} (E);
+    \draw[->, thick] (E) -- node[above] {$1$} (TR);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[noitemsep]
+    \item \textbf{States:} Non-terminal states $\mathcal{S} = \{A, B, C, D, E\}$, with two absorbing terminal states at the far left and right.
+    \item \textbf{Transitions:} Every episode starts in state $C$. From any non-terminal state, the agent moves left or right with equal probability $p = 0.5$.
+    \item \textbf{Rewards:} All transitions yield $R = 0$, except transitioning into the right terminal state, which yields $R = +1$.
+    \item \textbf{Parameters:} Undiscounted setting ($\gamma = 1$). Initial values $\hat{V}(s) = 0.5$ for all $s \in \{A, B, C, D, E\}$.
+\end{itemize}
+
+\subsection{Analytical Solution}
+Since $\gamma = 1$, the true value of any state is simply the probability of eventually terminating on the right rather than on the left:
+\begin{equation}
+    v_\pi(A) = \frac{1}{6}, \quad v_\pi(B) = \frac{2}{6}, \quad v_\pi(C) = \frac{3}{6} = 0.5, \quad v_\pi(D) = \frac{4}{6}, \quad v_\pi(E) = \frac{5}{6}
+\end{equation}
+
+\paragraph{How does TD learn values other than $0$ or $1$?}
+Although the only observed immediate rewards are $0$ and $1$, TD updates propagate value estimates step-by-step across consecutive states. When an episode reaches the right terminal state, state $E$ is nudged toward $1$. On subsequent episodes passing through $E$, the estimate $\hat{V}(E)$ bootstraps into state $D$, which subsequently diffuses backward to $C$, $B$, and $A$.
+
+\subsection{Empirical Performance: TD Beats Monte Carlo}
+
+Performance on this task is evaluated via Root Mean Squared (RMS) error over all five states against the true values:
+\begin{equation}
+    \text{RMS} = \sqrt{\frac{1}{5} \sum_{s \in \{A,B,C,D,E\}} \Big(\hat{V}(s) - v^*(s)\Big)^2}
+    \label{eq:rms_error}
+\end{equation}
+
+Across a wide range of step sizes $\alpha$ (e.g., $\alpha = 0.05, 0.1, 0.15$ for TD, and $\alpha = 0.01, 0.02, 0.03, 0.04$ for MC), $\text{TD}(0)$ consistently:
+\begin{itemize}[noitemsep]
+    \item Converges to a lower RMS error much faster than constant-$\alpha$ MC.
+    \item Avoids the high-variance oscillations characteristic of MC sampled returns.
+\end{itemize}
+
+---
+
+\section{Theoretical Analysis: Bias--Variance Trade-off}
+
+Why does TD generally outperform Monte Carlo on Markovian problems? The answer lies in the trade-off between estimation bias and sample variance.
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{p{0.45\linewidth}p{0.45\linewidth}}
+\toprule
+\textbf{Monte Carlo Target: $G_t$} & \textbf{TD Target: $R_t + \gamma \hat{V}_t(S_{t+1})$} \\
+\midrule
+\textbf{Unbiased:} & \textbf{Biased:} \\
+$\mathbb{E}_\pi [G_t \mid S_t = s] = v_\pi(s)$. The expected target is mathematically equal to the true value. & Uses current imperfect estimate $\hat{V}_t$. The expectation of the target depends on current errors in $\hat{V}$. \\
+\addlinespace
+\textbf{High Variance:} & \textbf{Low Variance:} \\
+$G_t$ accumulates random variations over all future states and actions along the entire remaining trajectory. & Depends only on a \emph{single} random reward and \emph{one} successor state transition. \\
+\bottomrule
+\end{tabular}
+\caption{Bias and variance comparison between MC and TD targets.}
+\label{tab:bias_variance}
+\end{table}
+
+\subsection{Summary of TD Advantages}
+\begin{enumerate}
+    \item \textbf{Online step-by-step updates:} Value updates take place at every transition without waiting for terminal outcomes.
+    \item \textbf{Applicability to continuing environments:} Seamlessly handles infinite-horizon MDPs.
+    \item \textbf{Reduced sample variance:} Lower variance targets translate into faster practical learning rates.
+    \item \textbf{Convergence guarantees:} Under standard Robbins-Monro step-size conditions ($\sum_{k=1}^\infty \alpha_k = \infty$ and $\sum_{k=1}^\infty \alpha_k^2 < \infty$), tabular $\text{TD}(0)$ is provably guaranteed to converge to the true value function $v_\pi$ for a fixed policy in the tabular case.
+\end{enumerate}
+
+---
+
+\section{Batch Updating and the Maximum-Likelihood MDP}
+
+To rigorously compare what TD and MC compute when data is strictly limited, consider \textbf{batch updating}.
+
+\subsection{Batch Training Formulation}
+Suppose the agent is given a finite batch of $N$ episodes. The batch is presented repeatedly to the learning algorithm:
+\begin{equation*}
+    \text{Episode 1, Episode 2, \dots, Episode } N, \quad \text{Episode 1 (again), \dots}
+\end{equation*}
+For any finite number of passes, the estimate depends on the initial guess $\hat{V}_0$. However, if we anneal the step size ($\alpha_t = 1/t$) and let $t \to \infty$, the dependence on $\hat{V}_0$ completely vanishes. 
+
+Call this limit $\hat{V}_{\mathrm{Batch-TD}(0)}^N$ --- it depends solely on the $N$ episodes of real observed data.
+
+\subsection{Batch TD(0) vs.\ Batch MC: What Do They Converge To?}
+
+\begin{theorem}[Batch TD(0) as Maximum-Likelihood Certainty Equivalence]
+Given $N$ episodes of data, build the MDP $M_{\mathrm{MLE}} = (\mathcal{S}, \mathcal{A}, \hat{\mathcal{T}}, \hat{\mathcal{R}}, \gamma)$ that has the highest likelihood of generating exactly that data (empirical transition and reward statistics). Then:
+\begin{equation}
+    \hat{V}_{\mathrm{Batch-TD}(0)}^N = v_\pi^{M_{\mathrm{MLE}}}
+\end{equation}
+That is, batch $\text{TD}(0)$ converges to the exact value function of the maximum-likelihood model. This is called the \textbf{certainty-equivalence estimate}: acting as if the estimated model $M_{\mathrm{MLE}}$ were the true model.
+\end{theorem}
+
+\begin{theorem}[Batch MC Minimizes Empirical Squared Error]
+Batch Monte Carlo converges to the estimate that minimizes sample squared error on the actual training returns themselves:
+\begin{equation}
+    \hat{V}_{\mathrm{Batch-MC}}^N = \arg\min_V \sum_{i \in \mathrm{batch}} \Big( G_i - V(S_i) \Big)^2
+\end{equation}
+\end{theorem}
+
+\subsection{Implications: Should You Bootstrap?}
+\begin{itemize}
+    \item \textbf{When to bootstrap (Batch TD):} Batch $\text{TD}(0)$ exploits the Markov property of the data. Consequently, it is usually a more data-efficient estimate on Markov tasks, typically yielding strictly lower error on future test data drawn from the true underlying MDP.
+    \item \textbf{When not to bootstrap (Batch MC):} Batch MC minimizes squared error only on the training returns. It is optimal only if you do not believe the Markov assumption holds (for instance, under model mis-specification or partial observability).
+    \item \textbf{The Middle Path:} In practice, a middle path between full bootstrapping ($\text{TD}(0)$) and no bootstrapping (MC) usually works best. This insight directly motivates \textbf{$n$-step methods} and \textbf{eligibility traces} ($\text{TD}(\lambda)$).
+\end{itemize}
+
+---
+
+\section{Key Takeaways}
+
+\begin{itemize}[noitemsep]
+    \item \textbf{Bootstrapping:} Updating a value estimate using another estimated value ($\hat{V}(S_{t+1})$) rather than waiting for full returns ($G_t$).
+    \item \textbf{TD(0) Update Rule:} $\hat{V}(S_t) \leftarrow \hat{V}(S_t) + \alpha \big[ R_t + \gamma \hat{V}(S_{t+1}) - \hat{V}(S_t) \big]$, driven by the TD error $\delta_t$.
+    \item \textbf{Bias--Variance Trade-off:} MC targets are unbiased with high variance; TD targets are biased with low variance, leading to faster practical convergence.
+    \item \textbf{Online Execution:} TD updates after each step without waiting for episode termination, enabling learning on continuing tasks.
+    \item \textbf{Certainty Equivalence:} Batch $\text{TD}(0)$ converges to the exact value function of the maximum-likelihood MDP ($v_\pi^{M_{\mathrm{MLE}}}$), exploiting the Markov property for improved data efficiency.
+    \item \textbf{Looking Forward:} Moving from policy evaluation to control yields algorithms such as Sarsa, Q-learning, and Expected Sarsa.
+\end{itemize}
+
+\end{document}
