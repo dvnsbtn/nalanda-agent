@@ -1,0 +1,419 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    citecolor=blue!70!black
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}{Example}[section]
+
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\large Lecture Notes: TD Control --- Sarsa, Q-Learning, and Expected Sarsa}
+\author{\textbf{Instructor:} Dr.~Prashant Trivedi \\
+\textit{Department of Computer Science and Information Systems, BITS Pilani}}
+\date{September 23, 2026}
+
+\begin{document}
+\maketitle
+
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1.5em}
+
+\section{From Prediction to Control}
+
+In temporal-difference (TD) prediction, the objective is to evaluate a given, fixed policy $\pi$ by estimating its state-value function $V^\pi(s)$ or action-value function $Q^\pi(s, a)$. In contrast, \textbf{control} problems require finding an optimal policy $\pi^*$ that maximizes expected cumulative discounted rewards.
+
+\subsection{Generalized Policy Iteration (GPI), TD-Style}
+The fundamental framework used to solve the control problem in reinforcement learning is \textbf{Generalized Policy Iteration (GPI)}. As in Dynamic Programming (DP) and Monte Carlo (MC) methods, GPI operates by alternating between two interacting processes:
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Policy Evaluation:} Estimating the action-value function of the current policy using TD updates.
+    \item \textbf{Policy Improvement:} Updating the policy to be greedy or $\epsilon$-greedy with respect to the current action-value estimates.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=4.5cm, auto, thick]
+    \node[draw, rounded corners=6pt, fill=blue!5, text width=3.2cm, align=center, minimum height=1.3cm] (policy) {\textbf{Policy} $\pi$};
+    \node[draw, rounded corners=6pt, fill=green!5, text width=3.8cm, align=center, minimum height=1.3cm, right of=policy] (qval) {\textbf{Value Estimate} $\hat{Q}$};
+    
+    \path[->] (policy) edge[bend left=35] node[above] {\small evaluate (TD update)} (qval);
+    \path[->] (qval) edge[bend left=35] node[below] {\small improve ($\epsilon$-greedy)} (policy);
+\end{tikzpicture}
+\caption{Generalized Policy Iteration in TD control: evaluation and improvement interleave at every single time step.}
+\label{fig:gpi_td}
+\end{figure}
+
+In one-step TD control:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Online Interleaving:} Evaluation does not wait for complete convergence or episode termination. A single TD backup step occurs at each transition $t \to t+1$, and policy improvement occurs immediately at every step.
+    \item \textbf{Model-Free Action-Value Functions:} Instead of tracking state values $\hat{V}(s)$, TD control algorithms explicitly track action values $\hat{Q}(s, a)$. If the agent only maintained $\hat{V}(s)$, determining the greedy action would require access to the transition dynamics model:
+    \begin{equation}
+        a^* = \arg\max_a \sum_{s', r} p(s', r \mid s, a) \left[ r + \gamma \hat{V}(s') \right].
+    \end{equation}
+    In contrast, tracking $\hat{Q}(s, a)$ allows for \textbf{model-free} policy improvement:
+    \begin{equation}
+        \pi(s) = \arg\max_a \hat{Q}(s, a).
+    \end{equation}
+\end{itemize}
+
+\subsection{On-Policy vs.\ Off-Policy Methods: Quick Recap}
+The two primary paradigms in temporal-difference control differ in how the collected experience relates to the policy being updated:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{On-Policy Methods:} Evaluate and improve the \emph{same} policy that generates the experiential data. In simple terms: \emph{``Learn about the policy you are currently following.''} The learned value function directly incorporates the exploration mechanisms (e.g., random exploratory steps in $\epsilon$-greedy).
+    \item \textbf{Off-Policy Methods:} Evaluate and improve a \emph{target policy} while collecting data using a separate \emph{behaviour policy}. In simple terms: \emph{``Learn about one policy while following another.''} Typically, the target policy is the greedy deterministic policy $\pi(s) = \arg\max_a \hat{Q}(s, a)$, while the behaviour policy is an exploratory policy such as $\epsilon$-greedy.
+\end{itemize}
+
+While on-policy and off-policy algorithms appear nearly identical in algorithmic structure, their updates bootstrap from different targets, leading to substantially different behavioral characteristics and safety profiles.
+
+---
+
+\section{Sarsa: On-Policy TD Control}
+
+\subsection{Origin of the Name ``Sarsa''}
+The name \textbf{Sarsa} was proposed by Rummery and Niranjan (1994). It is a direct mnemonic reflecting the five-tuple of events that constitutes a single transition update:
+\begin{equation*}
+    (S_t,\, A_t,\, R_{t+1},\, S_{t+1},\, A_{t+1}) \quad \longrightarrow \quad \mathbf{S} - \mathbf{A} - \mathbf{R} - \mathbf{S} - \mathbf{A}
+\end{equation*}
+where:
+\begin{itemize}[leftmargin=*]
+    \item $S_t$: current state,
+    \item $A_t$: action taken in state $S_t$,
+    \item $R_{t+1}$: reward received after taking action $A_t$,
+    \item $S_{t+1}$: next state transitioned into,
+    \item $A_{t+1}$: next action selected and actually executed in state $S_{t+1}$.
+\end{itemize}
+
+\subsection{The Sarsa Update Rule}
+At each step $t$, the agent updates its action-value estimate $\hat{Q}(S_t, A_t)$ using the observed reward and the estimated value of the next state-action pair:
+\begin{equation}
+    \hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ R_{t+1} + \gamma \hat{Q}(S_{t+1}, A_{t+1}) - \hat{Q}(S_t, A_t) \right],
+    \label{eq:sarsa_update}
+\end{equation}
+where $\alpha \in (0, 1]$ is the step-size parameter (learning rate) and $\gamma \in [0, 1]$ is the discount factor.
+
+\paragraph{Properties of the Sarsa Update:}
+\begin{itemize}[leftmargin=*]
+    \item The action $A_{t+1}$ in the target is the \textbf{actual action} selected from the current behaviour policy (e.g., $\epsilon$-greedy with respect to $\hat{Q}$).
+    \item Because the bootstrap target relies on the policy's own next action, Sarsa is strictly \textbf{on-policy}.
+    \item It evaluates the exploratory policy \emph{``warts and all.''} That is, it learns the expected return under the assumption that exploration mistakes will continue to happen in the future.
+    \item This property is critical in environments where exploratory deviations carry catastrophic penalties.
+\end{itemize}
+
+\subsection{The Sarsa Algorithm}
+The complete tabular Sarsa control algorithm for estimating $q^*$ is presented below:
+
+\begin{center}
+\fbox{\parbox{0.95\textwidth}{
+\textbf{Algorithm 1: Sarsa (on-policy TD control) for estimating $q^*$}
+\begin{enumerate}[leftmargin=2em]
+    \item Initialise $\hat{Q}(s, a)$ arbitrarily for all $s \in \mathcal{S}, a \in \mathcal{A}(s)$, and set $\hat{Q}(\text{terminal}, \cdot) = 0$.
+    \item \textbf{for each episode do}
+    \begin{enumerate}[leftmargin=1.5em]
+        \item Initialise state $S$.
+        \item Choose action $A$ from $S$ using a policy derived from $\hat{Q}$ (e.g., $\epsilon$-greedy).
+        \item \textbf{for each step of episode do}
+        \begin{enumerate}[leftmargin=1.5em]
+            \item Take action $A$; observe reward $R$ and next state $S'$.
+            \item Choose action $A'$ from $S'$ using the policy derived from $\hat{Q}$ (e.g., $\epsilon$-greedy).
+            \item $\hat{Q}(S, A) \leftarrow \hat{Q}(S, A) + \alpha \left[ R + \gamma \hat{Q}(S', A') - \hat{Q}(S, A) \right]$
+            \item $S \leftarrow S'$; \quad $A \leftarrow A'$
+        \end{enumerate}
+        \item \textbf{until} $S$ is terminal
+    \end{enumerate}
+    \item \textbf{end for}
+\end{enumerate}
+}}
+\end{center}
+
+Notice that at every time step, the next action $A'$ must already be sampled in order to compute the TD target before performing the update. That same $A'$ is then executed in the subsequent time step.
+
+---
+
+\section{Q-Learning: Off-Policy TD Control}
+
+\subsection{Learning the Optimal Value Directly}
+While Sarsa evaluates the exploratory policy being followed, one often wants to learn the optimal action-value function $q^*$ directly, irrespective of how the agent explores the environment. 
+
+Introduced by Chris Watkins in 1989, \textbf{Q-learning} achieves this by defining the TD target using the maximum action-value in the successor state, regardless of which action is physically taken next.
+
+\subsection{The Q-Learning Update Rule}
+The Q-learning update is defined as:
+\begin{equation}
+    \hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ R_{t+1} + \gamma \max_{a} \hat{Q}(S_{t+1}, a) - \hat{Q}(S_t, A_t) \right].
+    \label{eq:qlearning_update}
+\end{equation}
+
+\paragraph{Properties of the Q-Learning Update:}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Target Policy:} The target policy being evaluated is strictly greedy with respect to $\hat{Q}$:
+    \begin{equation}
+        \pi_{\text{target}}(a \mid S_{t+1}) = 
+        \begin{cases}
+            1, & \text{if } a = \arg\max_{a'} \hat{Q}(S_{t+1}, a'), \\
+            0, & \text{otherwise}.
+        \end{cases}
+    \end{equation}
+    \item \textbf{Behaviour Policy:} The behaviour policy generating transitions is typically exploratory (e.g., $\epsilon$-greedy).
+    \item Since the target policy (greedy) differs from the behaviour policy ($\epsilon$-greedy), Q-learning is strictly \textbf{off-policy}.
+    \item Q-learning directly estimates $q^*$, eliminating the bias caused by exploratory actions in the target.
+\end{itemize}
+
+\subsection{The Q-Learning Algorithm}
+The tabular Q-learning algorithm is structured as follows:
+
+\begin{center}
+\fbox{\parbox{0.95\textwidth}{
+\textbf{Algorithm 2: Q-learning (off-policy TD control) for estimating $\pi^*$}
+\begin{enumerate}[leftmargin=2em]
+    \item Initialise $\hat{Q}(s, a)$ arbitrarily for all $s \in \mathcal{S}, a \in \mathcal{A}(s)$, and set $\hat{Q}(\text{terminal}, \cdot) = 0$.
+    \item \textbf{for each episode do}
+    \begin{enumerate}[leftmargin=1.5em]
+        \item Initialise state $S$.
+        \item \textbf{for each step of episode do}
+        \begin{enumerate}[leftmargin=1.5em]
+            \item Choose action $A$ from $S$ using a policy derived from $\hat{Q}$ (e.g., $\epsilon$-greedy).
+            \item Take action $A$; observe reward $R$ and next state $S'$.
+            \item $\hat{Q}(S, A) \leftarrow \hat{Q}(S, A) + \alpha \left[ R + \gamma \max_{a} \hat{Q}(S', a) - \hat{Q}(S, A) \right]$
+            \item $S \leftarrow S'$
+        \end{enumerate}
+        \item \textbf{until} $S$ is terminal
+    \end{enumerate}
+    \item \textbf{end for}
+\end{enumerate}
+}}
+\end{center}
+
+\begin{remark}
+\textbf{Structural Distinction:} In Q-learning, only \emph{one action} is sampled per time step (for behaviour). Unlike Sarsa, the next action $A'$ does not need to be sampled prior to computing the target.
+\end{remark}
+
+---
+
+\section{Expected Sarsa}
+
+\subsection{Motivation: Averaging Out the Noise}
+Both Sarsa and Q-learning feature trade-offs in their bootstrap targets:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Sarsa's Target} $R_{t+1} + \gamma \hat{Q}(S_{t+1}, A_{t+1})$ uses a single sample action $A_{t+1}$. This introduces sample variance due to the stochastic action selection in the exploratory policy.
+    \item \textbf{Q-learning's Target} $R_{t+1} + \gamma \max_a \hat{Q}(S_{t+1}, a)$ commits entirely to the maximum, ignoring the reality of the agent's exploratory distribution.
+\end{itemize}
+
+\textbf{Expected Sarsa} resolves this by replacing the sampled next-action value with the \emph{expected} action value under the target policy $\pi$.
+
+\subsection{The Expected Sarsa Update Rule}
+The Expected Sarsa update is given by:
+\begin{equation}
+    \hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ R_{t+1} + \gamma \sum_{a} \pi(a \mid S_{t+1}) \hat{Q}(S_{t+1}, a) - \hat{Q}(S_t, A_t) \right],
+    \label{eq:expected_sarsa_update}
+\end{equation}
+or equivalently in expectation notation:
+\begin{equation}
+    \hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ R_{t+1} + \gamma \mathbb{E}_\pi \left[ \hat{Q}(S_{t+1}, A_{t+1}) \mid S_{t+1} \right] - \hat{Q}(S_t, A_t) \right].
+\end{equation}
+
+\subsection{Unification and Characteristics}
+Expected Sarsa generalises both Sarsa and Q-learning:
+\begin{itemize}[leftmargin=*]
+    \item If $\pi$ is the greedy policy ($\pi(a \mid S_{t+1}) = 1$ for the maximizing action), Expected Sarsa \textbf{recovers Q-learning}.
+    \item If $\pi$ matches the behaviour policy (e.g., $\epsilon$-greedy), the expectation over all actions has the same expected value as Sarsa's sampled target, but with significantly \textbf{lower variance} because it averages out the stochasticity of choosing $A_{t+1}$.
+    \item It can operate as either an \textbf{on-policy} method (when $\pi$ is the behaviour policy) or an \textbf{off-policy} method (when $\pi$ differs from the behaviour policy).
+    \item Because the variance of the target is reduced, Expected Sarsa generally converges faster and more stably than Sarsa for the same sample data.
+\end{itemize}
+
+---
+
+\section{The Unifying Picture}
+
+All three algorithms are instances of \textbf{one-step tabular TD control}. They share the identical canonical form:
+\begin{equation}
+    \hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ \text{Target} - \hat{Q}(S_t, A_t) \right],
+    \label{eq:master_update}
+\end{equation}
+differing solely in the choice of the bootstrap target:
+\begin{align}
+    \text{SARSA Target:} &\quad R_{t+1} + \gamma \hat{Q}(S_{t+1}, A_{t+1}) \label{eq:target_sarsa} \\
+    \text{Q-learning Target:} &\quad R_{t+1} + \gamma \max_{a \in \mathcal{A}} \hat{Q}(S_{t+1}, a) \label{eq:target_q} \\
+    \text{Expected SARSA Target:} &\quad R_{t+1} + \gamma \sum_{a \in \mathcal{A}} \pi(a \mid S_{t+1}) \hat{Q}(S_{t+1}, a) \label{eq:target_exp_sarsa}
+\end{align}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Property} & \textbf{Sarsa} & \textbf{Q-learning} & \textbf{Expected Sarsa} \\
+\midrule
+\textbf{Target uses} & Sampled $A_{t+1}$ & $\max_a$ & $\mathbb{E}_\pi[\cdot]$ over $a$ \\
+\textbf{Policy type} & On-policy & Off-policy & On- or off-policy \\
+\textbf{Variance} & Higher & --- & Lower \\
+\textbf{Special case of} & --- & Expected Sarsa ($\pi$ greedy) & --- \\
+\bottomrule
+\end{tabular}
+\caption{Systematic comparison of one-step TD control algorithms.}
+\label{tab:td_control_comparison}
+\end{table}
+
+---
+
+\section{The Cliff Walking Task}
+
+The practical distinction between on-policy and off-policy control is demonstrated clearly in the classic \textbf{Cliff Walking} gridworld benchmark.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.9]
+    % Draw grid: 12 columns, 4 rows (y = 0, 1, 2, 3)
+    \draw[thick] (0,0) grid (12,4);
+    
+    % Fill safe states in top rows
+    \foreach \r in {1,2,3} {
+        \foreach \c in {0,1,...,11} {
+            \node at (\c+0.5, \r+0.5) {$-1$};
+        }
+    }
+    
+    % Start state
+    \fill[blue!30] (0,0) rectangle (1,1);
+    \node[align=center] at (0.5,0.5) {\textbf{Start}\\$(3,0)$};
+    
+    % Cliff states
+    \foreach \c in {1,2,...,10} {
+        \fill[black!20] (\c,0) rectangle (\c+1,1);
+        \node[align=center] at (\c+0.5,0.5) {$-100$\\\footnotesize \textbf{Cliff}};
+    }
+    
+    % Goal state
+    \fill[green!35] (11,0) rectangle (12,1);
+    \node[align=center] at (11.5,0.5) {\textbf{Goal}\\$(3,11)$};
+\end{tikzpicture}
+\caption{The Cliff Walking environment grid. The start state is $(3,0)$ and the goal state is $(3,11)$. Stepping off the cliff at $(3,1)$ through $(3,10)$ incurs a $-100$ penalty and resets the agent to $(3,0)$.}
+\label{fig:cliff_walking}
+\end{figure}
+
+\subsection{Environment Specification}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{State Space:} Each non-cliff grid cell represents a state $s = (r, c)$, where $r \in \{0, 1, 2, 3\}$ indexes rows from top to bottom, and $c \in \{0, 1, \dots, 11\}$ indexes columns from left to right.
+    \item \textbf{Start and Terminal States:} The start state is $S = (3, 0)$ (bottom-left), and the goal/terminal state is $(3, 11)$ (bottom-right).
+    \item \textbf{Action Space:} At every non-terminal cell, four actions are available:
+    \begin{equation*}
+        \mathcal{A} = \{\text{Up}, \text{Down}, \text{Left}, \text{Right}\}.
+    \end{equation*}
+    \item \textbf{Reward Structure:}
+    \begin{table}[htbp]
+    \centering
+    \begin{tabular}{lc}
+    \toprule
+    \textbf{Event} & \textbf{Reward} \\
+    \midrule
+    Normal movement & $-1$ \\
+    Enter the cliff & $-100$ \\
+    Reach the goal & $-1$ \\
+    \bottomrule
+    \end{tabular}
+    \caption{Reward dynamics for the Cliff Walking task.}
+    \end{table}
+    \item \textbf{Objective:} Find an optimal policy $\pi^*$ maximizing expected cumulative return:
+    \begin{equation}
+        \pi^* = \arg\max_\pi \mathbb{E}_\pi [G_t] = \arg\max_\pi \mathbb{E}_\pi \left[ \sum_{k=0}^{T-t-1} \gamma^k R_{t+k+1} \right].
+    \end{equation}
+\end{itemize}
+
+\subsection{Behavioural Differences: Sarsa vs.\ Q-Learning}
+When an $\epsilon$-greedy policy is used for exploration:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Q-Learning:} Evaluates the greedy policy directly. Hence, it discovers the theoretically optimal, shortest path along the edge of the cliff (row 2, immediately above the cliff). However, because the agent acts $\epsilon$-greedily during training, an occasional random step sends it off the edge, resulting in frequent $-100$ penalties and lower online performance.
+    \item \textbf{Sarsa:} Evaluates the actual $\epsilon$-greedy exploratory policy. It anticipates that random exploration occurs with probability $\epsilon$. As a result, it learns the \emph{safer, longer path} looping along the upper boundary of the gridworld, maintaining a safe buffer from the cliff and achieving significantly higher average online return.
+\end{itemize}
+
+---
+
+\section{Maximization Bias and Double Q-Learning}
+
+\subsection{The Maximization Bias Trap}
+Q-learning's target relies on the maximum estimated value:
+\begin{equation*}
+    \max_a \hat{Q}(S', a).
+\end{equation*}
+However, $\hat{Q}(S', a)$ is a noisy estimate of the true action value $q(S', a)$.
+
+By \textbf{Jensen's Inequality}, because the maximum function $f(x) = \max_a x_a$ is convex, the expected value of the maximum of random variables is greater than or equal to the maximum of their expected values:
+\begin{equation}
+    \mathbb{E}\left[ \max_a \hat{Q}(s, a) \right] \ge \max_a \mathbb{E}\left[ \hat{Q}(s, a) \right].
+    \label{eq:jensen_max_bias}
+\end{equation}
+Consequently, taking the maximum over noisy estimates produces a \textbf{systematic positive overestimation bias} known as \textbf{maximization bias}.
+
+\subsection{Illustrative Example (Sutton \& Barto)}
+Consider a simple two-state MDP:
+\begin{itemize}[leftmargin=*]
+    \item From state $A$, the agent has two available actions:
+    \begin{enumerate}
+        \item \textbf{Right:} Deterministically transitions to a terminal state with reward $0$.
+        \item \textbf{Left:} Deterministically transitions to state $B$ with reward $0$.
+    \end{enumerate}
+    \item From state $B$, there are many actions (e.g., $10$ or more). Every action transitions to a terminal state, but each yields a stochastic reward drawn independently from:
+    \begin{equation*}
+        R \sim \mathcal{N}(-0.1,\, 1).
+    \end{equation*}
+\end{itemize}
+
+\paragraph{Analysis of the Example:}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{True Values:} The expected reward from any action in state $B$ is $-0.1$. Therefore, the true optimal action at state $A$ is \textbf{Right} ($0 > -0.1$).
+    \item \textbf{Failure Mode in Q-Learning:} Early in learning, sample means for actions in $B$ fluctuate around $-0.1$ with variance $1$. With many actions available, the maximum sample estimate $\max_a \hat{Q}(B, a)$ is very likely to be positive purely by random chance.
+    \item As a result, the target for action \emph{Left} at state $A$ becomes positive ($0 + \gamma \max_a \hat{Q}(B, a) > 0$), causing Q-learning to overwhelmingly prefer the suboptimal action \emph{Left}.
+\end{itemize}
+
+\subsection{Solution Concept: Double Q-Learning}
+To eliminate maximization bias, action selection must be decoupled from action evaluation. In \textbf{Double Q-learning}, the agent maintains two independent value estimators, $\hat{Q}_1$ and $\hat{Q}_2$:
+\begin{itemize}[leftmargin=*]
+    \item One estimator is used to determine the maximizing action: $a^* = \arg\max_a \hat{Q}_1(S', a)$.
+    \item The other estimator is used to evaluate that action's value: $\hat{Q}_2(S', a^*)$.
+\end{itemize}
+Because $\mathbb{E}[\hat{Q}_2(S', \arg\max_a \hat{Q}_1(S', a))] = \max_a \mathbb{E}[\hat{Q}(S', a)]$, the overestimation bias is neutralized.
+
+---
+
+\section{Summary and Key Takeaways}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Sarsa (On-Policy TD Control):}
+    \begin{itemize}
+        \item Bootstraps using the action $A_{t+1}$ actually chosen by the behaviour policy.
+        \item Learns the value of the policy being executed, incorporating exploratory mistakes into its evaluation.
+        \item Safer in environments where exploration carries high risk (e.g., Cliff Walking).
+    \end{itemize}
+    \item \textbf{Q-Learning (Off-Policy TD Control):}
+    \begin{itemize}
+        \item Bootstraps using $\max_a \hat{Q}(S_{t+1}, a)$, directly evaluating the greedy target policy.
+        \item Learns the optimal action-value function $q^*$ directly, independent of the exploration policy.
+        \item Only requires one action decision per step, but is vulnerable to maximization bias.
+    \end{itemize}
+    \item \textbf{Expected Sarsa:}
+    \begin{itemize}
+        \item Bootstraps using the expectation $\sum_a \pi(a \mid S_{t+1})\hat{Q}(S_{t+1}, a)$ under the target policy.
+        \item Reduces sample variance caused by stochastic action selection.
+        \item Unifies Sarsa (expectation over behaviour policy) and Q-learning (expectation over greedy target policy).
+    \end{itemize}
+    \item \textbf{Maximization Bias:} Caused by the convexity of the $\max$ operator ($\mathbb{E}[\max X] \ge \max \mathbb{E}[X]$), leading standard Q-learning to systematically overestimate values in noisy environments.
+    \item \textbf{Outlook:} Double Q-learning resolves maximization bias by decoupling selection from evaluation. Under Greedy in the Limit with Infinite Exploration (GLIE) conditions, all three algorithms converge asymptotically to $q^*$. $n$-step TD methods generalize these one-step updates across longer temporal horizons.
+\end{itemize}
+
+\end{document}
