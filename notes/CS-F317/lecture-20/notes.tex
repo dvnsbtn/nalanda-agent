@@ -1,0 +1,372 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{hyperref}
+\pgfplotsset{compat=1.18}
+
+\newtheorem{theorem}{Theorem}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{example}{Example}
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Eligibility Traces: The $\lambda$-Return and $\text{TD}(\lambda)$}
+\author{Dr.~Prashant Trivedi \\ Computer Science and Information Systems, BITS Pilani}
+\date{September 30, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+These study notes cover the theoretical and practical foundations of Eligibility Traces, bridging Temporal Difference ($\text{TD}(0)$) learning and Monte Carlo (MC) methods. We formalize $n$-step returns, develop the forward-view $\lambda$-return, introduce the credit-assignment mechanism of eligibility traces (the backward view), examine the mathematical equivalence between forward and backward views, and discuss bias-variance trade-offs along with practical implementation details.
+\end{abstract}
+
+\section{Recap: Temporal Difference Learning and Control}
+
+Temporal Difference (TD) methods update value estimates based on other learned estimates, a mechanism known as \emph{bootstrapping}. In model-free reinforcement learning control, action-value methods update an estimate $\hat{Q}(S_t, A_t)$ toward a target:
+\begin{equation}
+\hat{Q}(S_t, A_t) \leftarrow \hat{Q}(S_t, A_t) + \alpha \left[ \text{Target} - \hat{Q}(S_t, A_t) \right],
+\label{eq:td_control_general}
+\end{equation}
+where $\alpha \in (0, 1]$ is the step-size parameter.
+
+Different TD control algorithms arise depending on how the update target is constructed:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{SARSA (State-Action-Reward-State-Action):} An on-policy method that uses the actual next action executed by the behavior policy:
+    \begin{equation}
+    \text{Target}_{\text{SARSA}} = R_t + \gamma \hat{Q}(S_{t+1}, A_{t+1}).
+    \end{equation}
+    \item \textbf{Q-Learning:} An off-policy method that uses a greedy maximization over next actions, targeting the optimal policy $q_*$:
+    \begin{equation}
+    \text{Target}_{\text{Q-learning}} = R_t + \gamma \max_{a \in \mathcal{A}} \hat{Q}(S_{t+1}, a).
+    \end{equation}
+    \item \textbf{Expected SARSA:} Computes the expected value under the target policy $\pi$ over all possible actions at $S_{t+1}$:
+    \begin{equation}
+    \text{Target}_{\text{Expected SARSA}} = R_t + \gamma \sum_{a \in \mathcal{A}} \pi(a \mid S_{t+1}) \hat{Q}(S_{t+1}, a).
+    \end{equation}
+    Expected SARSA generalizes Q-learning (which corresponds to setting $\pi$ to be greedy with respect to $\hat{Q}$) and achieves lower variance than SARSA by removing sampling variance over $A_{t+1}$.
+    \item \textbf{Double Q-Learning:} Decouples the action selection from evaluation using two separate estimators ($\hat{Q}_1$ and $\hat{Q}_2$) to mitigate maximization bias.
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\caption{Comparison of One-Step TD Control Methods}
+\label{tab:td_control_comparison}
+\vspace{0.5em}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Property} & \textbf{SARSA} & \textbf{Q-learning} & \textbf{Expected SARSA} \\
+\midrule
+Target uses & Sampled $A_{t+1}$ & $\max_a$ & $\mathbb{E}_\pi[\cdot]$ over $a$ \\
+Policy type & On-policy & Off-policy & On- or off-policy \\
+Variance & Higher & --- & Lower \\
+Special case of & --- & Expected SARSA ($\pi$ greedy) & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{From TD(0) to Monte Carlo: The Continuum of $n$-Step Returns}
+
+\subsection{TD(0) versus Monte Carlo}
+For policy evaluation (predicting the state-value function $V(s)$), one-step TD and Monte Carlo represent two fundamental extremes:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{$\text{TD}(0)$ target:} $R_t + \gamma \hat{V}(S_{t+1})$ --- bootstraps immediately after \emph{one step}. It has low variance but introduces bias due to reliance on the initial value estimate $\hat{V}$.
+    \item \textbf{Monte Carlo (MC) target:} $G_t = R_t + \gamma R_{t+1} + \gamma^2 R_{t+2} + \dots = \sum_{k=0}^{T-t-1} \gamma^k R_{t+k}$ --- bootstraps \emph{never}. The return is an unbiased sample of the true value $v_\pi(S_t)$, but it typically suffers from high variance because it sums many stochastic transitions and rewards.
+\end{itemize}
+
+\[
+\underbrace{\text{TD}(0)}_{\text{one extreme (1-step bootstrap)}} \qquad \longleftrightarrow \qquad \underbrace{\text{Monte Carlo}}_{\text{other extreme (never bootstraps)}}
+\]
+
+This natural spectrum raises a central question: \emph{Can we bootstrap after $2$ steps, $5$ steps, or $n$ steps, thereby trading off bias and variance to achieve faster and more stable learning?}
+
+\subsection{The $n$-Step Return Formulation}
+Consider a trajectory $S_0, R_0, S_1, R_1, \dots, S_t, R_t, \dots$ generated by policy $\pi$.
+\begin{definition}[$n$-Step Return for State Values]
+For any time step $t \ge 0$ and horizon parameter $n \ge 1$, the $n$-step return $G_{t:t+n}$ is defined as:
+\begin{equation}
+G_{t:t+n} \stackrel{\text{def}}{=} R_t + \gamma R_{t+1} + \gamma^2 R_{t+2} + \dots + \gamma^{n-1} R_{t+n-1} + \gamma^n \hat{V}_{t+n-1}(S_{t+n}).
+\label{eq:n_step_return}
+\end{equation}
+\end{definition}
+In words, the agent accumulates the first $n$ observed rewards directly, and then bootstraps off the estimated value of the state $S_{t+n}$ reached $n$ steps later. 
+
+The corresponding \textbf{$n$-step TD update} for state values is executed once $S_{t+n}$ has been observed:
+\begin{equation}
+\hat{V}_{t+n}(S_t) \leftarrow \hat{V}_{t+n-1}(S_t) + \alpha \left\{ G_{t:t+n} - \hat{V}_{t+n-1}(S_t) \right\}.
+\end{equation}
+
+Similarly, for control problems estimating action values:
+\begin{definition}[$n$-Step Return for Action Values and $n$-Step SARSA]
+The $n$-step return for state-action pairs is:
+\begin{equation}
+G_{t:t+n} \stackrel{\text{def}}{=} R_t + \gamma R_{t+1} + \dots + \gamma^{n-1} R_{t+n-1} + \gamma^n \hat{Q}_{t+n-1}(S_{t+n}, A_{t+n}).
+\end{equation}
+The \textbf{$n$-step SARSA update} is then given by:
+\begin{equation}
+\hat{Q}_{t+n}(S_t, A_t) \leftarrow \hat{Q}_{t+n-1}(S_t, A_t) + \alpha \left[ G_{t:t+n} - \hat{Q}_{t+n-1}(S_t, A_t) \right].
+\end{equation}
+\end{definition}
+
+\section{The Forward View: The $\lambda$-Return}
+
+\subsection{Averaging $n$-Step Returns}
+A fundamental question arises: \emph{Must we commit to a single discrete choice of $n$ in advance?}
+Consider updating state $S_t$ at time $t+3$:
+\begin{equation}
+V_{t+3}(S_t) \leftarrow V_{t+2}(S_t) + \alpha \left\{ \text{Target} - V_{t+2}(S_t) \right\}.
+\end{equation}
+By time $t+3$, the agent has observed enough transitions to compute $G_{t:t+1}$, $G_{t:t+2}$, and $G_{t:t+3}$. Any convex combination of available returns (a weighted sum with non-negative weights that sum to 1) forms a mathematically sound, valid target.
+
+\subsection{Definition of the $\lambda$-Return}
+Instead of arbitrarily choosing a finite subset, the $\lambda$-return geometrically blends all possible $n$-step returns up to the episode termination horizon $T$.
+\begin{definition}[$\lambda$-Return]
+For any parameter $\lambda \in [0, 1]$, the $\lambda$-return $G_t^\lambda$ is defined as:
+\begin{equation}
+G_t^\lambda \stackrel{\text{def}}{=} (1 - \lambda) \sum_{n=1}^{T - t - 1} \lambda^{n-1} G_{t:t+n} + \lambda^{T - t - 1} G_{t:T},
+\label{eq:lambda_return}
+\end{equation}
+where $T$ is the terminal time step of the episode, and $G_{t:T}$ is the full conventional Monte Carlo return.
+\end{definition}
+
+\subsection{Boundary Behavior}
+The parameter $\lambda \in [0, 1]$ smoothly controls the degree of bootstrapping:
+\begin{itemize}[leftmargin=1.5em]
+    \item When $\lambda = 0$: The summation collapses to $n=1$, yielding
+    \begin{equation}
+    G_t^0 = (1 - 0) \lambda^0 G_{t:t+1} + 0 = G_{t:t+1} = R_t + \gamma \hat{V}(S_{t+1}).
+    \end{equation}
+    This corresponds to \emph{full bootstrapping}, exactly recovering one-step $\text{TD}(0)$.
+    \item When $\lambda = 1$: The factor $(1 - \lambda) = 0$ eliminates all intermediate $n$-step returns, leaving only the terminal term:
+    \begin{equation}
+    G_t^1 = 1^{T - t - 1} G_{t:T} = G_{t:\infty} = G_t.
+    \end{equation}
+    This corresponds to \emph{no bootstrapping at all}, exactly recovering Monte Carlo.
+    \item For intermediate values $0 < \lambda < 1$: $\lambda$ provides a continuous interpolation between one-step TD and full Monte Carlo.
+\end{itemize}
+
+\subsection{Visualizing the Weights (Forward View)}
+Each $n$-step return $G_{t:t+n}$ is weighted by $(1 - \lambda) \lambda^{n-1}$. Because $\sum_{n=1}^{\infty} (1 - \lambda) \lambda^{n-1} = 1$, the infinite series naturally sums to unity. In a terminating episode at horizon $T$, all remaining probability mass, $\lambda^{T-t-1}$, is placed onto the full episode return $G_{t:T}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=14pt,
+    width=0.78\textwidth,
+    height=5.2cm,
+    ymin=0, ymax=0.6,
+    ylabel={Weight},
+    xlabel={$n$-step return used},
+    symbolic x coords={$G_{t:t+1}$, $G_{t:t+2}$, $G_{t:t+3}$, $G_{t:t+4}$, $G_{t:t+5}$, $G_{t:t+6}$, $G_{t:T}$},
+    xtick=data,
+    nodes near coords,
+    nodes near coords style={font=\footnotesize, /pgf/number format/fixed, /pgf/number format/precision=3},
+    ymajorgrids=true,
+    grid style=dashed
+]
+\addplot[fill=blue!60, draw=blue!90] coordinates {
+    ($G_{t:t+1}$, 0.500)
+    ($G_{t:t+2}$, 0.250)
+    ($G_{t:t+3}$, 0.125)
+    ($G_{t:t+4}$, 0.0625)
+    ($G_{t:t+5}$, 0.03125)
+    ($G_{t:t+6}$, 0.015625)
+    ($G_{t:T}$, 0.015625)
+};
+\end{axis}
+\end{tikzpicture}
+\caption{Geometric decay of weights assigned to each $n$-step return in the forward view for $\lambda = 0.5$. The remaining probability mass is absorbed by the final full return $G_{t:T}$.}
+\label{fig:forward_weights}
+\end{figure}
+
+\subsection{The Forward-View Catch: Offline Requirement}
+The theoretical update rule for the \textbf{offline $\lambda$-return algorithm} is:
+\begin{equation}
+\hat{V}(S_t) \leftarrow \hat{V}(S_t) + \alpha \left[ G_t^\lambda - \hat{V}(S_t) \right], \quad \text{applied at the end of the episode for all } t.
+\end{equation}
+\paragraph{The Catch:} Computing $G_t^\lambda$ requires knowing rewards and states all the way through termination ($S_T$). Thus, like Monte Carlo methods, the forward view cannot update values step-by-step; the agent must wait until the episode concludes. This sacrifices the crucial practical advantage of TD learning: \emph{online, incremental, learn-as-you-go updates}.
+
+\section{The Backward View: Eligibility Traces and $\text{TD}(\lambda)$}
+
+\subsection{Credit Assignment and Key Intuitions}
+To perform online updates equivalent to the forward view, reinforcement learning introduces the \textbf{backward view} via \emph{eligibility traces}. 
+
+When a temporal difference error $\delta_t$ occurs at time step $t$, which earlier states are responsible and should receive credit or blame? Two fundamental heuristics guide credit assignment:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Recency heuristic:} States visited recently are more likely to have caused the current outcome than states visited long ago.
+    \item \textbf{Frequency heuristic:} States visited repeatedly are more likely to be causally linked to the current error than states visited only once.
+\end{enumerate}
+
+\begin{definition}[Eligibility Trace]
+An eligibility trace $z_t(s) \in \mathbb{R}$ is an internal short-term memory variable maintained for each state $s \in \mathcal{S}$. It increases when state $s$ is visited and decays geometrically by a factor of $\gamma \lambda$ on every step it is not visited:
+\begin{equation}
+z_t(s) = \begin{cases}
+\gamma \lambda \, z_{t-1}(s) + 1 & \text{if } s = S_t, \\
+\gamma \lambda \, z_{t-1}(s) & \text{if } s \neq S_t,
+\end{cases}
+\label{eq:accumulating_trace}
+\end{equation}
+initialized with $z_{-1}(s) = 0$ for all $s \in \mathcal{S}$. This form is known as an \textbf{accumulating trace}.
+\end{definition}
+
+\subsection{The $\text{TD}(\lambda)$ Value Update}
+In the backward view, rather than looking forward into future trajectory steps, the agent computes the current one-step TD error $\delta_t$ and broadcasts it backward to all states according to their eligibility traces:
+\begin{align}
+\delta_t &= R_t + \gamma \hat{V}(S_{t+1}) - \hat{V}(S_t), \label{eq:td_error} \\
+\hat{V}(s) &\leftarrow \hat{V}(s) + \alpha \, \delta_t \, z_t(s), \quad \forall s \in \mathcal{S}. \label{eq:trace_update}
+\end{align}
+
+\paragraph{Limiting Cases:}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{$\lambda = 0$:} The decay rate $\gamma \lambda = 0$. Consequently, $z_t(s) = 1$ if $s = S_t$, and $z_t(s) = 0$ for all $s \neq S_t$. The update rule in Equation~\eqref{eq:trace_update} applies only to $S_t$, exactly recovering standard one-step $\text{TD}(0)$.
+    \item \textbf{$\lambda = 1, \gamma = 1$:} Traces never decay ($z_t(s)$ accumulates counts of visits). Summed offline over the entire episode, every state receives full credit for all downstream returns, proving equivalent to offline Monte Carlo.
+\end{itemize}
+
+\subsection{Tabular $\text{TD}(\lambda)$ Algorithm}
+The backward-view algorithm for state-value prediction operates fully online in a single pass without waiting for episode termination.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{p{0.92\textwidth}}
+\toprule
+\textbf{Algorithm: Tabular $\text{TD}(\lambda)$ for Estimating $v_\pi$} \\
+\midrule
+\textbf{Input:} Policy $\pi$ to evaluate, step size $\alpha \in (0, 1]$, decay parameters $\gamma, \lambda \in [0, 1]$. \\
+\textbf{Initialize:} $V(s) \in \mathbb{R}$ arbitrarily (e.g., $V(\text{terminal}) = 0$). \\
+\textbf{for each episode do} \\
+\quad $z(s) \leftarrow 0$ for all $s \in \mathcal{S}$ \hfill $\triangleright$ Initialize eligibility trace vector \\
+\quad Initialize state $S$ \\
+\quad \textbf{for each step of episode do} \\
+\quad\quad Take action $A \sim \pi(\cdot \mid S)$; observe reward $R$ and next state $S'$ \\
+\quad\quad $\delta \leftarrow R + \gamma V(S') - V(S)$ \\
+\quad\quad $z(S) \leftarrow z(S) + 1$ \\
+\quad\quad \textbf{for all} $s \in \mathcal{S}$ \textbf{do} \\
+\quad\quad\quad $V(s) \leftarrow V(s) + \alpha \, \delta \, z(s)$ \\
+\quad\quad\quad $z(s) \leftarrow \gamma \lambda \, z(s)$ \\
+\quad\quad \textbf{end for} \\
+\quad\quad $S \leftarrow S'$ \\
+\quad \textbf{end for} (until $S$ is terminal) \\
+\textbf{end for} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Worked Example: Watching Traces Evolve}
+Consider an environment where an episode generates the state sequence:
+\[
+S_0 = B, \quad S_1 = B, \quad S_2 = C, \quad S_3 = B, \dots
+\]
+Let the effective decay factor be $\gamma \lambda = 0.7$. Traces start at zero ($z_{-1}(s) = 0$).
+
+\begin{table}[h]
+\centering
+\caption{Step-by-Step Evolution of Accumulating Traces with $\gamma \lambda = 0.7$}
+\label{tab:worked_example}
+\vspace{0.5em}
+\begin{tabular}{ccccc}
+\toprule
+\textbf{State} & \textbf{Step 0: Visit $B$} & \textbf{Step 1: Visit $B$} & \textbf{Step 2: Visit $C$} & \textbf{Step 3: Visit $B$} \\
+\midrule
+$z(B)$ & $0.7(0) + 1 = \mathbf{1.0}$ & $0.7(1) + 1 = \mathbf{1.7}$ & $0.7(1.7) = \mathbf{1.19}$ & $0.7(1.19) + 1 = \mathbf{1.83}$ \\
+$z(C)$ & $0$ & $0$ & $0.7(0) + 1 = \mathbf{1.0}$ & $0.7(1) = \mathbf{0.70}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Key Observations:}
+\begin{itemize}[leftmargin=1.5em]
+    \item The trace for state $B$ accumulates upon immediate re-visitation ($t=1$), decays while state $C$ is visited ($t=2$), and accumulates again upon return ($t=3$), never dropping to zero.
+    \item When a TD error $\delta_t$ occurs, both states receive non-zero weight adjustments. The magnitude of each update is directly proportional to its trace value: states visited more recently and frequently receive greater weight.
+\end{itemize}
+
+\section{Theoretical and Practical Aspects}
+
+\subsection{Forward and Backward Equivalence}
+The central theoretical result connecting the two views is the offline equivalence theorem.
+
+\begin{theorem}[Offline Equivalence of Forward and Backward Views]
+Summed over an entire episode, the total update made to each state's value by the backward-view eligibility trace algorithm exactly equals the total update that would have been made by the forward-view offline $\lambda$-return algorithm, provided that updates are batched and applied offline at the end of the episode:
+\begin{equation}
+\sum_{t=0}^{T-1} \Delta V_t^{\text{backward}}(s) = \sum_{t=0}^{T-1} \Delta V_t^{\text{forward}}(s), \quad \forall s \in \mathcal{S}.
+\end{equation}
+\end{theorem}
+
+\paragraph{Online Approximation versus True Online TD:}
+When $\text{TD}(\lambda)$ is applied online (updating values at every intermediate step), the equivalence is approximate because $V$ changes dynamically during the episode. However, this online approximation performs exceptionally well in practice and provides substantial computational advantages. 
+
+For applications requiring exact step-by-step equivalence to the forward view, \emph{True Online $\text{TD}(\lambda)$} (van Seijen and Sutton, 2014) utilizes a ``Dutch trace'' mechanism to guarantee strict mathematical equivalence online.
+
+\subsection{The Bias-Variance Trade-off}
+The parameter $\lambda$ serves as a continuous dial between bias and variance:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Low $\lambda$ (closer to 0):} Relies heavily on bootstrapping. This introduces higher bias from imperfect initial value functions, but minimizes sample variance, facilitating fast initial learning when data is scarce.
+    \item \textbf{High $\lambda$ (closer to 1):} Minimizes bootstrapping, leaning toward full trajectory returns. This eliminates estimation bias, but incurs high variance from compounded stochastic transitions.
+    \item \textbf{Intermediate $\lambda$:} For finite data regimes, the overall root-mean-squared error is typically minimized at an intermediate value of $\lambda$.
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.75\textwidth,
+    height=5.2cm,
+    xmin=0, xmax=1,
+    ymin=0, ymax=1.0,
+    xlabel={$\lambda$},
+    ylabel={Error $\|\hat{V}_t - v_\pi\|$ (schematic)},
+    grid=both,
+    grid style={line width=.1pt, draw=gray!20},
+    legend pos=north west,
+    legend cell align={left}
+]
+\addplot[thick, blue, domain=0:1, samples=50] {
+    0.55 - 0.9*x + 0.9*(x^2) + 0.1*(x^3) + 0.2*x
+};
+\addlegendentry{Small $t$ (little data seen)}
+
+\addplot[thick, red, dashed, domain=0:1, samples=50] {
+    0.75 - 1.2*x + 1.2*(x^2) + 0.15*x
+};
+\addlegendentry{Large $t$ (more data seen)}
+\end{axis}
+\end{tikzpicture}
+\caption{Schematic representation of value estimation error as a function of $\lambda$. Across both data regimes, intermediate values of $\lambda$ yield minimal estimation error.}
+\label{fig:bias_variance}
+\end{figure}
+
+\subsection{Choosing $\lambda$ and Practical Considerations}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Empirical Default:} While the optimal $\lambda$ depends on the specific environment and the learning rate $\alpha$, empirical benchmarks (e.g., the 19-state random walk in Sutton \& Barto) demonstrate that moderate-to-high values of $\lambda \in [0.8, 0.95]$ consistently outperform both extremes ($\lambda = 0$ and $\lambda = 1$). A widely adopted rule of thumb is to begin tuning around $\lambda \approx 0.9$.
+    \item \textbf{Computational Complexity:}
+    \begin{itemize}
+        \item \emph{Tabular case:} Maintaining eligibility traces requires storing a vector of size $O(|\mathcal{S}|)$ for prediction (or $O(|\mathcal{S}||\mathcal{A}|)$ for control), along with $O(|\mathcal{S}|)$ compute per time step.
+        \item \emph{Function approximation:} Under linear function approximation, traces scale with the feature vector dimension $d$. When feature vectors are sparse, computational overhead is mitigated by maintaining traces only over active features.
+    \end{itemize}
+    \item \textbf{Accumulating versus Replacing Traces:}
+    In tasks where states are visited frequently within an episode, accumulating traces ($z(S_t) \leftarrow z(S_t) + 1$) can grow excessively large, causing instability. A common alternative is the \textbf{replacing trace}:
+    \begin{equation}
+    z_t(s) = \begin{cases}
+    1 & \text{if } s = S_t, \\
+    \gamma \lambda \, z_{t-1}(s) & \text{if } s \neq S_t.
+    \end{cases}
+    \end{equation}
+    Replacing traces reset the eligibility of a revisited state to 1, preventing unbounded trace growth and offering greater numerical stability.
+\end{itemize}
+
+\section*{Key Takeaways}
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Spectrum of Returns:} Temporal Difference learning ($\text{TD}(0)$) bootstraps after one step, whereas Monte Carlo (MC) never bootstraps. The $n$-step return and $\lambda$-return bridge these extremes.
+    \item \textbf{The Forward View ($\lambda$-Return):} The $\lambda$-return $G_t^\lambda$ takes a geometrically decaying average of all $n$-step returns with parameter $\lambda \in [0, 1]$. It is conceptually clean but inherently an offline algorithm requiring the full trajectory.
+    \item \textbf{The Backward View ($\text{TD}(\lambda)$):} Eligibility traces maintain a short-term memory of state visitation recency and frequency, updating all eligible states online at every time step proportionally to $z_t(s)$.
+    \item \textbf{Mathematical Equivalence:} In offline batch updates over a complete episode, the backward view produces updates strictly identical to the forward $\lambda$-return.
+    \item \textbf{Bias-Variance Balance:} Lower $\lambda$ introduces more bias and less variance; higher $\lambda$ yields less bias and higher variance. Intermediate values (commonly $\lambda \approx 0.9$) typically achieve minimal error and optimal sample efficiency.
+\end{itemize}
+
+\end{document}
