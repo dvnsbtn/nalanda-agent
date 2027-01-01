@@ -1,0 +1,430 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    citecolor=blue!70!black
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{remark}{Remark}[section]
+
+\title{\textbf{CS F317: Reinforcement Learning}\\
+\Large Lecture Notes: Eligibility Traces II -- Control}
+\author{\textbf{Dr.\ Prashant Trivedi} \\
+Department of Computer Science and Information Systems \\
+BITS Pilani}
+\date{October 01, 2026}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+\vspace{1em}
+\hrule
+\vspace{1.5em}
+
+\section{Introduction and Review: Multi-Step Returns and TD($\lambda$)}
+
+In temporal-difference (TD) learning, we seek to balance the low-variance, fast bootstrapping of single-step TD with the unbiased asymptotic targets of Monte Carlo (MC) methods. Before extending eligibility traces to policy control, we review how compound returns and eligibility traces bridge this gap in prediction.
+
+\subsection{The $\lambda$-Return as a Compound $n$-Step Target}
+
+In $n$-step TD prediction, an update can be performed after looking ahead $n$ steps. Rather than committing to a single integer horizon $n$ a priori, any convex combination of available $n$-step returns forms a mathematically valid update target.
+
+Specifically, at time step $t$, the full compound return that exponentially discounts longer horizons using parameter $\lambda \in [0, 1]$ is known as the \textbf{$\lambda$-return}:
+\begin{equation}
+    G_t^\lambda \triangleq (1 - \lambda) \sum_{n=1}^{T - t - 1} \lambda^{n-1} G_{t:t+n} + \lambda^{T - t - 1} G_{t:T},
+    \label{eq:lambda_return}
+\end{equation}
+where $G_{t:t+n}$ denotes the standard $n$-step truncated return:
+\begin{equation}
+    G_{t:t+n} = \sum_{k=1}^n \gamma^{k-1} R_{t+k} + \gamma^n \hat{V}_{t+n-1}(S_{t+n}).
+\end{equation}
+The weights $(1-\lambda)\lambda^{n-1}$ sum to $1 - \lambda^{T-t-1}$, and the final term $\lambda^{T-t-1} G_{t:T}$ weights the complete Monte Carlo return $G_{t:T}$ such that the overall combination of weights sums exactly to $1$.
+
+\subsection{The Forward View: The Offline Catch}
+
+The theoretical foundation of the $\lambda$-return gives rise to the \textbf{forward-view $\text{TD}(\lambda)$} algorithm. In its offline form, updates are calculated for every time step $t$ using $G_t^\lambda$:
+\begin{equation}
+    \hat{V}(S_t) \leftarrow \hat{V}(S_t) + \alpha \left[ G_t^\lambda - \hat{V}(S_t) \right].
+\end{equation}
+\paragraph{The Catch:} Calculating $G_t^\lambda$ requires access to all subsequent transitions and rewards up to episode termination $T$, identical to Monte Carlo rollouts. Consequently, forward-view $\text{TD}(\lambda)$ loses the vital ``learn-as-you-go'' (online) property that makes temporal-difference learning appealing in continuing or long-horizon tasks.
+
+\subsection{The Backward View: Online Eligibility Traces}
+
+To restore step-by-step updating without waiting for terminal states, we introduce the mechanistic \textbf{backward view} through \textbf{eligibility traces}. An eligibility trace $z_t(s) \in \mathbb{R}$ acts as a short-term memory vector tracking state recency and frequency.
+
+\paragraph{Accumulating Trace Definition:}
+For every state $s \in \mathcal{S}$, with initial condition $z_{-1}(s) = 0$:
+\begin{equation}
+    z_t(s) = \begin{cases}
+        \gamma \lambda z_{t-1}(s) + 1 & \text{if } s = S_t, \\
+        \gamma \lambda z_{t-1}(s) & \text{if } s \neq S_t.
+    \end{cases}
+    \label{eq:accumulating_trace_v}
+\end{equation}
+
+\paragraph{TD($\lambda$) Step-by-Step Value Update:}
+At each transition $(S_t, A_t, R_{t+1}, S_{t+1})$, the single-step TD error $\delta_t$ is computed and broadcast to \emph{all} states proportional to their current trace:
+\begin{align}
+    \delta_t &= R_{t+1} + \gamma \hat{V}(S_{t+1}) - \hat{V}(S_t), \label{eq:td_error} \\
+    \hat{V}(s) &\leftarrow \hat{V}(s) + \alpha \delta_t z_t(s), \quad \forall s \in \mathcal{S}. \label{eq:v_update}
+\end{align}
+
+\paragraph{Limiting Regimes of $\lambda$:}
+\begin{itemize}[leftmargin=2em]
+    \item When $\boldsymbol{\lambda = 0}$: The trace vector is strictly localized to the current state ($z_t(S_t) = 1$ and $z_t(s) = 0$ for $s \neq S_t$), recovering classic one-step $\text{TD}(0)$.
+    \item When $\boldsymbol{\lambda = 1}$ and $\boldsymbol{\gamma = 1}$: Traces undergo no decay ($z_t(s)$ simply records visitation counts), assigning full credit backward across the entire trajectory. In an offline batching setting, this is exactly equivalent to every-visit Monte Carlo.
+\end{itemize}
+
+\subsection{Tabular TD($\lambda$) Prediction Algorithm}
+
+The operational backward-view algorithm proceeds strictly online in a single forward pass:
+
+\begin{center}
+\begin{minipage}{0.95\linewidth}
+\hrule\vspace{0.5em}
+\textbf{Algorithm 1: Tabular $\text{TD}(\lambda)$ for Estimating $v_\pi$}
+\vspace{0.4em}\hrule\vspace{0.5em}
+\begin{enumerate}[leftmargin=2em, label=\arabic*:]
+    \item Initialize $V(s)$ arbitrarily for all $s \in \mathcal{S}$, with $V(\text{terminal}) = 0$.
+    \item \textbf{for each episode do}
+    \item \quad $z(s) \leftarrow 0$ for all $s \in \mathcal{S}$ \hfill $\triangleright$ Initialize eligibility trace vector
+    \item \quad Initialize state $S$
+    \item \quad \textbf{for each step of episode do}
+    \item \qquad Take action $A \sim \pi(\cdot|S)$; observe reward $R$, next state $S'$
+    \item \qquad $\delta \leftarrow R + \gamma V(S') - V(S)$
+    \item \qquad $z(S) \leftarrow z(S) + 1$
+    \item \qquad \textbf{for all} $s \in \mathcal{S}$ \textbf{do}
+    \item \qquad\quad $V(s) \leftarrow V(s) + \alpha \delta z(s)$
+    \item \qquad\quad $z(s) \leftarrow \gamma \lambda z(s)$
+    \item \qquad \textbf{end for}
+    \item \qquad $S \leftarrow S'$
+    \item \quad \textbf{end for}
+    \item \textbf{end for}
+\end{enumerate}
+\vspace{0.3em}\hrule
+\end{minipage}
+\end{center}
+
+\subsection{Forward-Backward Equivalence}
+
+\begin{theorem}[Offline Equivalence of Forward and Backward Views]
+Summed over a complete episode, the total cumulative parameter update made to any state $s$ by the backward-view (eligibility trace) $\text{TD}(\lambda)$ algorithm is mathematically identical to the cumulative update produced by the forward-view (offline $\lambda$-return) algorithm, provided that updates are batched and applied offline at the end of the episode:
+\begin{equation}
+    \sum_{t=0}^{T-1} \alpha \delta_t z_t(s) = \sum_{t=0}^{T-1} \alpha \left[ G_t^\lambda - \hat{V}(S_t) \right] \mathbb{I}(S_t = s).
+\end{equation}
+\end{theorem}
+
+In practical online operation, values $\hat{V}$ are updated incrementally at every step, creating a slight discrepancy because subsequent TD errors evaluate against modified value estimates. Nevertheless, online $\text{TD}(\lambda)$ forms an exceptionally accurate and computationally efficient approximation of the theoretical forward view. The \emph{True Online $\text{TD}(\lambda)$} algorithm (van Seijen \& Sutton, 2014) restores exact step-by-step equivalence even for online updates via dutch traces.
+
+---
+
+\section{Extending Traces to Control: Sarsa($\lambda$)}
+
+To solve control problems without access to a transition model, we shift our focus from state-value functions $V(s)$ to state-action value functions $Q(s, a)$.
+
+\subsection{Action-Value Traces}
+
+Rather than tracking state visitations, eligibility traces are now maintained over state-action pairs $(s, a) \in \mathcal{S} \times \mathcal{A}$.
+
+\begin{definition}[Action-Value Accumulating Trace]
+The accumulating trace for state-action pairs is updated at step $t$ according to:
+\begin{equation}
+    z_t(s, a) = \begin{cases}
+        \gamma \lambda z_{t-1}(s, a) + 1 & \text{if } (s, a) = (S_t, A_t), \\
+        \gamma \lambda z_{t-1}(s, a) & \text{otherwise},
+    \end{cases}
+    \label{eq:sarsa_trace}
+\end{equation}
+with $z_{-1}(s, a) = 0$ for all $s \in \mathcal{S}, a \in \mathcal{A}$.
+\end{definition}
+
+\subsection{The Sarsa($\lambda$) Update Equations}
+
+At each time step $t$, the agent transitions from $(S_t, A_t)$ to $(S_{t+1}, A_{t+1})$ after receiving immediate reward $R_{t+1}$. The on-policy TD error $\delta_t$ and the corresponding parameter updates across all state-action pairs are:
+\begin{align}
+    \delta_t &= R_{t+1} + \gamma \hat{Q}(S_{t+1}, A_{t+1}) - \hat{Q}(S_t, A_t), \label{eq:sarsa_delta} \\
+    \hat{Q}(s, a) &\leftarrow \hat{Q}(s, a) + \alpha \delta_t z_t(s, a), \quad \forall (s, a) \in \mathcal{S} \times \mathcal{A}. \label{eq:sarsa_q_update}
+\end{align}
+$\text{Sarsa}(\lambda)$ is strictly an \textbf{on-policy} control algorithm because the TD error $\delta_t$ is constructed using the actual sampled action $A_{t+1}$ selected by the agent's behavior policy (e.g., $\epsilon$-greedy).
+
+\subsection{Tabular Sarsa($\lambda$) Algorithm}
+
+\begin{center}
+\begin{minipage}{0.95\linewidth}
+\hrule\vspace{0.5em}
+\textbf{Algorithm 2: Tabular $\text{Sarsa}(\lambda)$ for Estimating $q_*$}
+\vspace{0.4em}\hrule\vspace{0.5em}
+\begin{enumerate}[leftmargin=2em, label=\arabic*:]
+    \item Initialize $\hat{Q}(s, a)$ arbitrarily for all $s \in \mathcal{S}, a \in \mathcal{A}$, with $\hat{Q}(\text{terminal}, \cdot) = 0$.
+    \item \textbf{for each episode do}
+    \item \quad $z(s, a) \leftarrow 0$ for all $s \in \mathcal{S}, a \in \mathcal{A}$
+    \item \quad Initialize $S$; choose $A$ from $S$ ($\epsilon$-greedy with respect to $\hat{Q}$)
+    \item \quad \textbf{for each step of episode do}
+    \item \qquad Take action $A$; observe reward $R$, next state $S'$
+    \item \qquad Choose next action $A'$ from $S'$ ($\epsilon$-greedy with respect to $\hat{Q}$)
+    \item \qquad $\delta \leftarrow R + \gamma \hat{Q}(S', A') - \hat{Q}(S, A)$
+    \item \qquad $z(S, A) \leftarrow z(S, A) + 1$
+    \item \qquad \textbf{for all} $s \in \mathcal{S}, a \in \mathcal{A}$ \textbf{do}
+    \item \qquad\quad $\hat{Q}(s, a) \leftarrow \hat{Q}(s, a) + \alpha \delta z(s, a)$
+    \item \qquad\quad $z(s, a) \leftarrow \gamma \lambda z(s, a)$
+    \item \qquad \textbf{end for}
+    \item \qquad $S \leftarrow S'$; \quad $A \leftarrow A'$
+    \item \quad \textbf{end for}
+    \item \textbf{end for}
+\end{enumerate}
+\vspace{0.3em}\hrule
+\end{minipage}
+\end{center}
+
+\subsection{Backup Diagram Interpretation}
+
+In $\text{Sarsa}(\lambda)$, the forward view compounds multi-step Sarsa returns. A 1-step return bootstraps on $(S_{t+1}, A_{t+1})$, a 2-step return looks ahead to $(S_{t+2}, A_{t+2})$, and so forth up to terminal reward $R_T$ at step $T$. 
+
+\begin{center}
+\begin{tikzpicture}[
+    scale=0.85,
+    state/.style={circle, draw=black, fill=white, inner sep=0pt, minimum size=6pt},
+    action/.style={circle, draw=black, fill=black, inner sep=0pt, minimum size=5pt},
+    term/.style={rectangle, draw=black, fill=gray!30, inner sep=0pt, minimum size=6pt},
+    >=Stealth
+]
+    % Tree 1: 1-step
+    \node[action] (a0) at (0, 3) {};
+    \node[state] (s1) at (0, 2) {};
+    \node[action] (a1) at (0, 1) {};
+    \draw[->] (a0) -- (s1);
+    \draw[->] (s1) -- (a1);
+    \node[below=2pt of a1] {\small $1-\lambda$};
+
+    % Tree 2: 2-step
+    \node[action] (b0) at (2.5, 3) {};
+    \node[state] (b1) at (2.5, 2) {};
+    \node[action] (ba1) at (2.5, 1.2) {};
+    \node[state] (b2) at (2.5, 0.4) {};
+    \node[action] (ba2) at (2.5, -0.4) {};
+    \draw[->] (b0) -- (b1);
+    \draw[->] (b1) -- (ba1);
+    \draw[->] (ba1) -- (b2);
+    \draw[->] (b2) -- (ba2);
+    \node[below=2pt of ba2] {\small $(1-\lambda)\lambda$};
+
+    % Tree 3: 3-step
+    \node[action] (c0) at (5, 3) {};
+    \node[state] (c1) at (5, 2) {};
+    \node[action] (ca1) at (5, 1.2) {};
+    \node[state] (c2) at (5, 0.4) {};
+    \node[action] (ca2) at (5, -0.4) {};
+    \node[state] (c3) at (5, -1.2) {};
+    \node[action] (ca3) at (5, -2.0) {};
+    \draw[->] (c0) -- (c1);
+    \draw[->] (c1) -- (ca1);
+    \draw[->] (ca1) -- (c2);
+    \draw[->] (c2) -- (ca2);
+    \draw[->] (ca2) -- (c3);
+    \draw[->] (c3) -- (ca3);
+    \node[below=2pt of ca3] {\small $(1-\lambda)\lambda^2$};
+
+    % Ellipsis
+    \node at (6.8, 0) {\Large $\dots$};
+
+    % Terminal full return
+    \node[action, label=right:{\small $S_t, A_t$}] (d0) at (8.5, 3) {};
+    \node[state, label=right:{\small $S_{t+1}, R_{t+1}$}] (d1) at (8.5, 2) {};
+    \node[action, label=right:{\small $A_{t+1}$}] (da1) at (8.5, 1.2) {};
+    \node[state, label=right:{\small $S_{t+2}, R_{t+2}$}] (d2) at (8.5, 0.4) {};
+    \node[action, label=right:{\small $A_{t+2}$}] (da2) at (8.5, -0.4) {};
+    \node at (8.5, -1.1) {\vdots};
+    \node[action, label=right:{\small $A_{T-1}$}] (dat) at (8.5, -1.8) {};
+    \node[term, label=right:{\small $S_T, R_T$}] (dt) at (8.5, -2.6) {};
+    \draw[->] (d0) -- (d1);
+    \draw[->] (d1) -- (da1);
+    \draw[->] (da1) -- (d2);
+    \draw[->] (d2) -- (da2);
+    \draw[->] (dat) -- (dt);
+    \node[below=2pt of dt] {\small $\lambda^{T-t-1}$};
+
+    \node at (1, -3) {\Large $\sum = 1$};
+\end{tikzpicture}
+\end{center}
+Each $n$-step backup is weighted geometrically by $(1-\lambda)\lambda^{n-1}$, and the final terminal backup receives weight $\lambda^{T-t-1}$, guaranteeing valid convex combination weights that sum to 1.
+
+---
+
+\section{Off-Policy Eligibility Traces: Watkins's $Q(\lambda)$}
+
+\subsection{The Off-Policy Challenge with Eligibility Traces}
+
+Combining eligibility traces with off-policy methods presents a fundamental theoretical contradiction:
+\begin{enumerate}[leftmargin=2em]
+    \item Standard $Q$-learning updates action values using the greedy choice:
+    \begin{equation}
+        \delta_t = R_{t+1} + \gamma \max_a \hat{Q}(S_{t+1}, a) - \hat{Q}(S_t, A_t).
+    \end{equation}
+    The target corresponds entirely to following the optimal/greedy target policy $\pi_*$.
+    \item Eligibility traces assume that credit should propagate backward continuously along the sequence of transitions \emph{actually traversed} by the behavior policy.
+\end{enumerate}
+
+\paragraph{The Contradiction:} Whenever the agent chooses an exploratory (non-greedy) action $A_t \neq \arg\max_a \hat{Q}(S_t, a)$, the subsequent trajectory is no longer consistent with the greedy policy. Any states or actions experienced \emph{prior} to this non-greedy action cannot validly receive credit from future rewards generated off the greedy path. Bootstrapping off the greedy policy can only legitimately occur along an unbroken sub-path of greedy selections.
+
+\subsection{Watkins's Trace-Cutting Mechanism}
+
+Watkins (1989) resolved this incompatibility by enforcing a hard reset on the eligibility trace vector whenever an exploratory step occurs.
+
+\paragraph{Mechanism Rule:}
+\begin{itemize}[leftmargin=2em]
+    \item As long as the agent selects greedy actions, eligibility traces decay smoothly via $\gamma \lambda$ in the ordinary manner.
+    \item The moment an exploratory (non-greedy) action is taken, the trace vector is immediately zeroed out for all state-action pairs:
+    \begin{equation}
+        z(s, a) \leftarrow 0, \quad \forall (s, a) \in \mathcal{S} \times \mathcal{A}.
+    \end{equation}
+\end{itemize}
+
+Formally, the eligibility trace update for Watkins's $Q(\lambda)$ is written as:
+\begin{equation}
+    z_t(s, a) = \begin{cases}
+        \gamma \lambda z_{t-1}(s, a) + 1 & \text{if } (s, a) = (S_t, A_t), \\
+        \gamma \lambda z_{t-1}(s, a) & \text{if } (s, a) \neq (S_t, A_t) \text{ and } A_t = \arg\max_a \hat{Q}(S_t, a), \\
+        0 & \text{if } A_t \neq \arg\max_a \hat{Q}(S_t, a) \text{ (exploratory step)}.
+    \end{cases}
+    \label{eq:watkins_trace}
+\end{equation}
+
+\subsection{Practical Implications and the Tree-Backup Alternative}
+
+\paragraph{Practical Weakness of Watkins's $Q(\lambda)$:}
+When using common exploratory strategies like $\epsilon$-greedy exploration with constant $\epsilon$, exploratory moves occur regularly (with probability roughly $\epsilon$). Consequently, traces are cut very frequently. As a result:
+\begin{itemize}[leftmargin=2em]
+    \item The effective lookahead horizon is prematurely truncated.
+    \item In practice, Watkins's $Q(\lambda)$ behaves much more like short-horizon $n$-step $Q$-learning rather than enjoying the full multi-step benefits intended by large $\lambda$.
+\end{itemize}
+
+\paragraph{The Tree-Backup($\lambda$) Alternative:}
+To avoid trace cutting without incurring unstable importance-sampling ratios, modern off-policy reinforcement learning employs the \textbf{Tree-Backup($\lambda$)} algorithm (Precup, Sutton, \& Singh, 2000). Tree-Backup decomposes returns over all branching non-taken actions weighted by target policy probabilities, providing an elegant, unconditionally stable off-policy multi-step method that does not require trace resets.
+
+---
+
+\section{Theoretical Convergence Guarantees}
+
+\subsection{Exploration Setup: The GLIE Property}
+
+Convergence of on-policy and off-policy control algorithms relies on balancing continuous exploration with asymptotic policy improvement.
+\begin{definition}[Greedy in the Limit with Infinite Exploration (GLIE)]
+A learning policy $\pi_t$ is GLIE if:
+\begin{enumerate}[leftmargin=2em]
+    \item All state-action pairs continue to be visited infinitely often:
+    \begin{equation}
+        \lim_{t \to \infty} N_t(s, a) = \infty \quad \forall (s, a) \in \mathcal{S} \times \mathcal{A}.
+    \end{equation}
+    \item The behavior policy converges to the greedy policy in the limit:
+    \begin{equation}
+        \lim_{t \to \infty} \pi_t(a|s) = \mathbb{I}\left(a = \arg\max_{a'} \hat{Q}_t(s, a')\right).
+    \end{equation}
+\end{enumerate}
+For $\epsilon$-greedy policies, GLIE is achieved by annealing the exploration rate such that $\epsilon_t \to 0$ as $t \to \infty$ (e.g., $\epsilon_t = 1/t$).
+\end{definition}
+
+\subsection{Formal Convergence Limits}
+
+Assume the standard Robbins-Monro conditions on the learning rate schedule:
+\begin{equation}
+    \sum_{t=1}^\infty \alpha_t = \infty \quad \text{and} \quad \sum_{t=1}^\infty \alpha_t^2 < \infty.
+\end{equation}
+
+\paragraph{Convergence Under GLIE Exploration:}
+Under GLIE exploration and standard step sizes, the estimated action values converge almost surely to the unique optimal action-value function:
+\begin{equation}
+    \lim_{t \to \infty} \hat{Q}_t(s, a) = q_*(s, a) \quad \forall s, a
+\end{equation}
+for \textbf{Sarsa}, \textbf{Expected Sarsa}, \textbf{Q-learning}, \textbf{Sarsa($\lambda$)}, and suitably defined \textbf{Watkins's $Q(\lambda)$}.
+
+\paragraph{Convergence Under a Fixed, Always-Exploring Policy:}
+If the behavior policy $\pi$ is instead held fixed and continues to explore indefinitely (e.g., constant $\epsilon > 0$):
+\begin{equation}
+    \lim_{t \to \infty} \hat{Q}_t = \begin{cases}
+        q_\pi & \text{for On-Policy methods: Sarsa, Expected Sarsa, Sarsa}(\lambda), \\
+        q_* & \text{for Off-Policy methods: Q-learning, Watkins's } Q(\lambda).
+    \end{cases}
+    \label{eq:convergence_split}
+\end{equation}
+
+---
+
+\section{Comparative Synthesis and Practical Decision Guide}
+
+\subsection{Algorithmic Comparison Matrix}
+
+The choice of reinforcement learning method involves explicit trade-offs among computational cost, bias, variance, and sample efficiency:
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}p{0.32\linewidth}p{0.28\linewidth}p{0.34\linewidth}@{}}
+\toprule
+\textbf{Task / Environment Setting} & \textbf{Recommended Method} & \textbf{Core Justification} \\ \midrule
+Long episodes, dense rewards & $\text{TD}(0)$ / Sarsa / Q-learning & Cheap computation, low variance, online. \\
+Very short episodes & Monte Carlo (MC) & Zero bias; variance remains minimal. \\
+Sparse or delayed rewards & $\text{TD}(\lambda)$ (large $\lambda$) & Fast credit propagation across steps. \\
+Continuing tasks & TD-family (never MC) & MC strictly requires episode boundaries. \\
+Off-policy, safety-critical tasks & Expected Sarsa / Tree Backup & Avoids risky importance-sampling variance. \\
+Function approximation & $\text{TD}(\lambda)$ / True Online $\text{TD}(\lambda)$ & Linear traces update per-feature at $O(d)$ cost. \\
+Unsure / Baseline architecture & $n$-step methods & Robust parameter default (``sweet spot''). \\ \bottomrule
+\end{tabular}
+\caption{Practical algorithm selection guide based on problem characteristics.}
+\label{tab:decision_guide}
+\end{table}
+
+\begin{quote}
+\centering
+\emph{``There is no universally best method---only trade-offs. Knowing the trade-offs is the skill.''}
+\end{quote}
+
+---
+
+\section{Looking Ahead: Function Approximation}
+
+All algorithms analyzed thus far operate within the \textbf{tabular setting}, maintaining a distinct scalar lookup entry for every state $s$ or pair $(s, a)$.
+
+\paragraph{Limitations of Tabular Representations:}
+\begin{itemize}[leftmargin=2em]
+    \item Real-world problems feature continuous state spaces (e.g., robotic joint angles, velocity) or combinatorial discrete spaces (e.g., Go, chess) where tabular storage is impossible ($|\mathcal{S}| \to \infty$).
+    \item Tabular representations cannot generalize: encountering an unvisited state provides zero information, even if it is nearly identical to an extensively visited state.
+\end{itemize}
+
+\paragraph{Generalization via Value Function Approximation:}
+To scale to large domains, table lookups are replaced by parameterized function approximators $\hat{V}(s, \mathbf{w}) \approx v_\pi(s)$ or $\hat{Q}(s, a, \mathbf{w}) \approx q_*(s, a)$, parameterized by weight vector $\mathbf{w} \in \mathbb{R}^d$:
+\begin{itemize}[leftmargin=2em]
+    \item Linear combinations of basis features: $\hat{V}(s, \mathbf{w}) = \mathbf{w}^\top \mathbf{x}(s)$.
+    \item Deep artificial neural networks: Deep Q-Networks (DQN).
+\end{itemize}
+Fortunately, temporal-difference errors and eligibility traces generalize directly to function approximation: scalar table updates $\alpha \delta_t z_t(s)$ become stochastic gradient updates $\alpha \delta_t \mathbf{z}_t$ on the parameter vector $\mathbf{w}$, where $\mathbf{z}_t$ accumulates feature gradients $\nabla_\mathbf{w} \hat{V}(S_t, \mathbf{w})$.
+
+---
+
+\section{Key Takeaways}
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Offline Equivalence vs.\ Online Reality:} The forward $\lambda$-return provides theoretical clarity by geometrically compounding all $n$-step returns, while the backward view with eligibility traces offers an online, one-pass realization that achieves identical cumulative updates in the offline batched limit.
+    \item \textbf{Sarsa($\boldsymbol{\lambda}$):} Extends traces from state-values to state-action pairs $(s, a)$. It is an on-policy control method that bootstraps on the action $A_{t+1}$ chosen by the actual behavior policy, propagating TD errors backward along recent trajectories.
+    \item \textbf{Watkins's $\boldsymbol{Q(\lambda)}$ and Trace Cutting:} Because $Q$-learning updates against the greedy target policy $\max_a \hat{Q}(S', a)$, eligibility traces must be cut to zero ($z \leftarrow 0$) whenever the agent takes an exploratory (non-greedy) action. This requirement often causes traces to reset frequently under $\epsilon$-greedy exploration.
+    \item \textbf{Convergence Dichotomy:} Under GLIE exploration, Sarsa($\lambda$) and Watkins's $Q(\lambda)$ both converge to optimal action values $q_*$. Under a fixed exploratory policy $\pi$, on-policy methods converge to $q_\pi$, whereas off-policy methods converge to $q_*$.
+    \item \textbf{Engineering Trade-offs:} No single RL algorithm dominates across all problems. Sparse rewards benefit from large $\lambda$, continuing tasks preclude Monte Carlo, and function approximation extends tabular updates to parameter weight vectors $\mathbf{w}$.
+\end{itemize}
+
+\end{document}
